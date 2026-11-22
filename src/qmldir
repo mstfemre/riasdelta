@@ -1,0 +1,10 @@
+singleton Style 1.0 Style.qml
+Card 1.0 Card.qml
+Toggle 1.0 Toggle.qml
+LevelSlider 1.0 LevelSlider.qml
+BatteryRing 1.0 BatteryRing.qml
+EqCurve 1.0 EqCurve.qml
+LevelMeter 1.0 LevelMeter.qml
+Segments 1.0 Segments.qml
+Notice 1.0 Notice.qml
+IconButton 1.0 IconButton.qml

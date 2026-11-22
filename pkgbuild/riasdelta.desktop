@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RiasDelta
+Name[tr]=RiasDelta
+Comment=Battery, sound, EQ and microphone for the ROG Delta S Wireless
+Comment[tr]=ROG Delta S Wireless için şarj, ses, EQ ve mikrofon ayarları
+Exec=riasdelta
+Icon=riasdelta
+Terminal=false
+Categories=AudioVideo;Audio;Settings;HardwareSettings;
+Keywords=headset;headphones;rog;asus;delta;eq;equalizer;microphone;battery;kulaklık;mikrofon;şarj;
+StartupWMClass=riasdelta

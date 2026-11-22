@@ -1,0 +1,26 @@
+pkgname=riasdelta
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Battery, sound, EQ and microphone settings for the ASUS ROG Delta S Wireless'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'libpulse' 'pipewire' 'wireplumber' 'alsa-utils'
+         'noise-suppression-for-voice' 'ttf-jetbrains-mono-nerd')
+makedepends=('gcc' 'make')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  ./bin/build
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 build/riasdelta "$pkgdir/usr/bin/riasdelta"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/riasdelta.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/riasdelta.svg"
+  install -Dm644 "$startdir/riasdelta.desktop" "$pkgdir/usr/share/applications/riasdelta.desktop"
+  install -Dm644 "$startdir/70-riasdelta.rules" "$pkgdir/usr/lib/udev/rules.d/70-riasdelta.rules"
+  install -Dm644 "$startdir/95-riasdelta-levels.rules" "$pkgdir/usr/lib/udev/rules.d/95-riasdelta-levels.rules"
+}

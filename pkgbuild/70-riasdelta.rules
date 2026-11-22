@@ -1,0 +1,3 @@
+# ASUS ROG Delta S Wireless 2.4 GHz receiver: let the logged-in user talk to its
+# HID interfaces, so RiasDelta can read the headset's battery level.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1a31", TAG+="uaccess"

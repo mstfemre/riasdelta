@@ -1,0 +1,5 @@
+# ASUS ROG Delta S Wireless receiver: keep its own volume stages wide open
+# (PCM 0 dB, microphone -9 dB, both their maximum). PipeWire's volume does the
+# attenuation, so the hardware never throws away signal before it. Numbered
+# after 90-alsa-restore, which would otherwise bring back a stale, low level.
+SUBSYSTEM=="sound", KERNEL=="controlC*", ACTION=="add", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1a31", RUN+="/usr/bin/amixer -q -c %n cset name='PCM Playback Volume' 128,128", RUN+="/usr/bin/amixer -q -c %n cset name='Mic Capture Volume' 45"
