@@ -1,0 +1,245 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <cmath>
+
+#include "audio.h"
+#include "battery.h"
+#include "processing.h"
+#include "theme.h"
+#include "translator.h"
+
+class RiasDeltaTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    // ---- processing ------------------------------------------------------------
+
+    void flatPresetIsTransparent()
+    {
+        Processing::Settings s;
+        s.preset = "flat";
+        QCOMPARE(Processing::preampFor(s), 0.0);
+        for (double f : {30.0, 1000.0, 15000.0})
+            QVERIFY(std::abs(Processing::responseDb(Processing::activeBands(s), f)) < 1e-9);
+    }
+
+    void preampMatchesAutoEq()
+    {
+        // AutoEq gives -6.1 dB for both pad presets; ours is computed from the
+        // curve, so it may round a tenth further down but never less headroom.
+        for (const char *id : {"harman-leather", "harman-fabric"}) {
+            Processing::Settings s;
+            s.preset = id;
+            const double preamp = Processing::preampFor(s);
+            QVERIFY2(preamp <= -6.0 && preamp >= -6.6, qPrintable(QString::number(preamp)));
+        }
+    }
+
+    void bassBoostAddsHeadroom()
+    {
+        Processing::Settings s;
+        const double before = Processing::preampFor(s);
+        s.bass = 6;
+        QVERIFY(Processing::preampFor(s) < before - 3);
+    }
+
+    void eqOffZeroesEverything()
+    {
+        Processing::Settings s;
+        s.eqEnabled = false;
+        s.bass = 6;
+        for (const auto &[name, value] : Processing::eqParams(s)) {
+            if (name.endsWith(":Gain"))
+                QCOMPARE(value, 0.0);
+            if (name == "pre:Mult")
+                QCOMPARE(value, 1.0);
+        }
+    }
+
+    void presetsFitTheSlots()
+    {
+        for (const auto &p : Processing::allPresets()) {
+            QCOMPARE(p.bands.size(), Processing::BandCount);
+            for (int i = 0; i < Processing::BandCount; ++i)
+                QCOMPARE(p.bands[i].type, Processing::SlotTypes[i]);
+        }
+        QCOMPARE(Processing::presetById("nonsense").id, QString("harman-leather"));
+    }
+
+    void noiseSwitchPicksTheMixerInput()
+    {
+        Processing::Settings s;
+        s.micBoost = 6;
+        auto get = [](const QList<Processing::Param> &ps, const QString &n) {
+            for (const auto &[name, v] : ps) if (name == n) return v;
+            return -1.0;
+        };
+        const double boost = std::pow(10, 6 / 20.0);
+        auto on = Processing::micParams(s, true);
+        QCOMPARE(get(on, "mix:Gain 1"), boost);
+        QCOMPARE(get(on, "mix:Gain 2"), 0.0);
+        s.noiseEnabled = false;
+        auto off = Processing::micParams(s, true);
+        QCOMPARE(get(off, "mix:Gain 1"), 0.0);
+        QCOMPARE(get(off, "mix:Gain 2"), boost);
+        // Without RNNoise the dry signal is the only input.
+        QCOMPARE(Processing::micParams(s, false).size(), 1);
+    }
+
+    void configsDescribeTheGraph()
+    {
+        Processing::Settings s;
+        const QString eq = Processing::eqConfig(s, "sink.x");
+        QVERIFY(eq.contains("name = b10 label = bq_peaking"));
+        QVERIFY(eq.contains("{ output = \"bass:Out\" input = \"treble:In\" }"));
+        QVERIFY(eq.contains("filter.smart.target = { node.name = \"sink.x\" }"));
+        const QString mic = Processing::micConfig(s, true, "src.x");
+        QVERIFY(mic.contains("label = noise_suppressor_mono"));
+        QVERIFY(mic.contains("{ output = \"hp:Out\" input = \"mix:In 2\" }"));
+        QVERIFY(!Processing::micConfig(s, false, {}).contains("rnnoise_ladspa"));
+    }
+
+    void propsArgumentQuotesNames()
+    {
+        QCOMPARE(Processing::propsArgument({{"rn:VAD Threshold (%)", 50}, {"mix:Gain 1", 0.5}}),
+                 QString("{ params = [ \"rn:VAD Threshold (%)\" 50.0 \"mix:Gain 1\" 0.5 ] }"));
+    }
+
+    void settingsRoundTripAndWriteConfigs()
+    {
+        QTemporaryDir dir;
+        {
+            Processing p(dir.path() + "/conf.d", dir.path() + "/settings.ini", false, dir.path() + "/missing.so");
+            QVERIFY(QFile::exists(dir.path() + "/conf.d/20-delta-s-eq.conf"));
+            QVERIFY(QFile::exists(dir.path() + "/conf.d/21-delta-s-mic.conf"));
+            QVERIFY(!p.noiseAvailable());
+            p.setPreset("harman-fabric");
+            p.setBass(2.3);  // snaps to 0.5 dB steps
+            QCOMPARE(p.bass(), 2.5);
+            QTRY_VERIFY(QFile::exists(dir.path() + "/settings.ini"));
+        }
+        const auto s = Processing::loadSettings(dir.path() + "/settings.ini");
+        QCOMPARE(s.preset, QString("harman-fabric"));
+        QCOMPARE(s.bass, 2.5);
+    }
+
+    // ---- audio -----------------------------------------------------------------
+
+    void findsTheHeadsetInPactlJson()
+    {
+        const QByteArray json = R"([
+          {"name":"alsa_output.pci-0000_00_1f.3.analog-stereo","mute":false,"volume":{"front-left":{"value":65536}},"sample_specification":"s32le 2ch 48000Hz"},
+          {"name":"alsa_output.usb-Generic_ROG_DELTA_S_WIRELESS_X-00.analog-stereo","mute":true,
+           "volume":{"front-left":{"value":32768},"front-right":{"value":39322}},"sample_specification":"s16le 2ch 48000Hz"}
+        ])";
+        const auto node = Audio::findNode(json, Audio::SinkPrefix);
+        QVERIFY(node.found);
+        QVERIFY(node.muted);
+        QCOMPARE(node.rate, 48000);
+        QCOMPARE(node.bits, 16);
+        QVERIFY(std::abs(node.volume - 0.6) < 0.001);
+    }
+
+    void skipsMonitorSources()
+    {
+        const QByteArray json = R"([{"name":"alsa_input.usb-Generic_ROG_DELTA_S_WIRELESS_X.monitor","mute":false,"volume":{}}])";
+        QVERIFY(!Audio::findNode(json, Audio::SourcePrefix).found);
+    }
+
+    void peakLevelMapsDecibels()
+    {
+        QCOMPARE(Audio::peakLevel(QByteArray(64, '\0')), 0.0);
+        qint16 full[2] = {32767, -32768};
+        QVERIFY(Audio::peakLevel(QByteArray(reinterpret_cast<char *>(full), 4)) > 0.99);
+        qint16 quiet[1] = {33};  // about -60 dBFS
+        QVERIFY(Audio::peakLevel(QByteArray(reinterpret_cast<char *>(quiet), 2)) < 0.01);
+    }
+
+    // ---- battery ---------------------------------------------------------------
+
+    void findsTheVendorInterface()
+    {
+        QTemporaryDir dir;
+        auto node = [&](const QString &name, const QByteArray &id, const QByteArray &descriptor) {
+            QDir(dir.path()).mkpath(name + "/device");
+            write(dir.path() + "/" + name + "/device/uevent", "DRIVER=hid-generic\nHID_ID=" + id + "\n");
+            write(dir.path() + "/" + name + "/device/report_descriptor", descriptor);
+        };
+        node("hidraw3", "0003:00000B05:00001A31", QByteArray("\x05\x0c\x09\x01", 4));  // media keys
+        node("hidraw4", "0003:00000B05:00001A31", QByteArray("\x06\x00\xff\x09\x01", 5));
+        node("hidraw5", "0003:0000046D:0000C52B", QByteArray("\x06\x00\xff\x09\x01", 5));
+        QCOMPARE(Battery::findControlNode(dir.path()), QString("hidraw4"));
+    }
+
+    void noReceiverMeansNoDongle()
+    {
+        QTemporaryDir dir;
+        Battery battery(dir.path(), dir.path());
+        QCOMPARE(battery.state(), Battery::NoDongle);
+        QCOMPARE(battery.level(), -1);
+    }
+
+    // ---- theme and language ----------------------------------------------------
+
+    void themeFallsBack()
+    {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    void translatorUsesAppDefaultWithoutOmarchyLanguage()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/tr.json", R"({"Sound": "Ses"})");
+        Translator translator(dir.path() + "/language", dir.path(), "tr");
+        QCOMPARE(translator.language(), QString("tr"));
+        QCOMPARE(translator.translate("Main", "Sound"), QString("Ses"));
+    }
+
+    void translatorFollowsTheLanguageFile()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "da\n");
+        write(dir.path() + "/tr.json", R"({"Sound": "Ses"})");
+        Translator translator(dir.path() + "/language", dir.path(), "tr");
+        QCOMPARE(translator.language(), QString("da"));
+        QVERIFY(translator.translate("Main", "Sound").isNull());
+    }
+
+    void turkishCatalogCoversEveryString()
+    {
+        // Every qsTr() in the QML has a Turkish entry, so nothing shows in English.
+        QFile catalog(QStringLiteral(SRCDIR) + "/../src/i18n/tr.json");
+        QVERIFY(catalog.open(QIODevice::ReadOnly));
+        const auto object = QJsonDocument::fromJson(catalog.readAll()).object();
+        // A plain literal: moc's tokenizer loses track inside custom-delimiter raw strings.
+        const QRegularExpression call("qsTr\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)");
+        for (const auto &info : QDir(QStringLiteral(SRCDIR) + "/../src").entryInfoList({"*.qml"})) {
+            QFile qml(info.filePath());
+            QVERIFY(qml.open(QIODevice::ReadOnly));
+            auto it = call.globalMatch(QString::fromUtf8(qml.readAll()));
+            while (it.hasNext()) {
+                const QString key = it.next().captured(1);
+                QVERIFY2(object.contains(key), qPrintable(info.fileName() + ": " + key));
+            }
+        }
+    }
+
+private:
+    static void write(const QString &path, const QByteArray &contents)
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(contents);
+    }
+};
+
+QTEST_MAIN(RiasDeltaTests)
+#include "riasdelta_tests.moc"
