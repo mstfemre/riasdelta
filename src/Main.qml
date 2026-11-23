@@ -37,8 +37,8 @@ ApplicationWindow {
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; onActivated: audio.toggleOutputMute() }
-    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; onActivated: audio.toggleInputMute() }
+    Shortcut { sequence: "Ctrl+Space"; context: Qt.ApplicationShortcut; onActivated: audio.toggleOutputMute() }
+    Shortcut { sequence: "Ctrl+M"; context: Qt.ApplicationShortcut; onActivated: audio.toggleInputMute() }
     Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; onActivated: audio.setOutputVolume(Math.min(1, audio.outputVolume + 0.05)) }
     Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; onActivated: audio.setOutputVolume(Math.max(0, audio.outputVolume - 0.05)) }
     Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; onActivated: processing.eqEnabled = !processing.eqEnabled }
@@ -433,9 +433,9 @@ ApplicationWindow {
                     }
                     Repeater {
                         model: [
-                            ["Space", qsTr("Mute sound")],
+                            ["Ctrl+Space", qsTr("Mute sound")],
                             ["↑ ↓", qsTr("Volume")],
-                            ["M", qsTr("Mute microphone")],
+                            ["Ctrl+M", qsTr("Mute microphone")],
                             ["E", qsTr("EQ on or off")],
                             ["1 2 3", qsTr("EQ presets")],
                             ["N", qsTr("Noise suppression on or off")],
