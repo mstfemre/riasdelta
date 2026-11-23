@@ -66,7 +66,24 @@ ApplicationWindow {
             contentHeight: page.implicitHeight + 56
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            // A thin overlay bar like macOS: only while scrolling or under the
+            // pointer, and never wider than 6 px.
+            ScrollBar.vertical: ScrollBar {
+                id: vbar
+                policy: ScrollBar.AsNeeded
+                padding: 3
+                rightPadding: 3
+                implicitWidth: 12
+                background: Item {}
+                contentItem: Rectangle {
+                    implicitWidth: vbar.hovered || vbar.pressed ? 6 : 4
+                    radius: width / 2
+                    color: Qt.rgba(1, 1, 1, vbar.pressed ? 0.5 : vbar.hovered ? 0.38 : 0.24)
+                    opacity: vbar.active || vbar.hovered ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: 400 } }
+                    Behavior on implicitWidth { NumberAnimation { duration: 120 } }
+                }
+            }
 
             ColumnLayout {
                 id: page
