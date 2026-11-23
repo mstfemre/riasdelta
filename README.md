@@ -5,7 +5,7 @@ on Linux (Omarchy / Hyprland), in one small window.
 
 <img src="docs/screenshot.png" width="440" alt="RiasDelta">
 
-- **Battery** ring with charging state, read from the 2.4 GHz receiver.
+- **Battery** ring, read from the 2.4 GHz receiver; charging is shown once the level rises.
 - **Sound**: volume, mute, and making the headset the default device.
 - **Equalizer**: AutoEq correction to the Harman target from measurements of
   this headset (leather or fabric pads), plus bass and treble, with a live
@@ -43,6 +43,11 @@ earlier because their 0xCC report ID is missing. Sending `12 07` is answered
 with `12 07 00 00 xx LL`, where `LL` is the level in percent (0xFE: not
 reported yet). `FF AA` means there is nothing to answer, as while the headset
 is off. The app only ever sends that query.
+
+The headset does not say whether it is charging: on the cable the answer is
+the same, `12 08` (charging, on the Delta II) is not answered, and of `12 01`
+to `12 30` only `12 07` is. The app shows "charging" once the level rises,
+until it falls again.
 
 The first time the app runs it writes
 `~/.config/pipewire/pipewire.conf.d/20-delta-s-eq.conf` and

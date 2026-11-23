@@ -194,6 +194,15 @@ private slots:
         QVERIFY(!Battery::parseReport(QByteArray("\x12\x00\x00\x00\x14\x00", 6)).valid);
     }
 
+    void chargingFollowsTheLevel()
+    {
+        QVERIFY(!Battery::inferCharging(-1, 90, false));   // first reading: no guess
+        QVERIFY(Battery::inferCharging(90, 100, false));   // went up
+        QVERIFY(Battery::inferCharging(100, 100, true));   // full, still on the cable
+        QVERIFY(!Battery::inferCharging(100, 90, true));   // went down
+        QVERIFY(!Battery::inferCharging(90, 90, false));
+    }
+
     void noReceiverMeansNoDongle()
     {
         QTemporaryDir dir;
