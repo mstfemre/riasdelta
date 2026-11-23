@@ -66,9 +66,18 @@ public:
     Q_INVOKABLE void makeDefault();
     Q_INVOKABLE void refresh();
 
+    // While the headset is off, sound and microphone can go to the next best
+    // device (laptop, or Bluetooth headphones), and come back afterwards. Only
+    // a switch this class made is undone, so a choice made by hand stays.
+    void moveToFallback();
+    void returnToHeadset();
+
     // Pure parsing, kept static so tests can feed recorded pactl output.
     static Node findNode(const QByteArray &pactlJson, const QString &prefix);
     static QString defaultName(const QByteArray &infoJson, const char *key);
+    // The device PipeWire would pick without the headset: the highest
+    // priority.session that is neither the headset nor a filter or monitor.
+    static QString fallbackNode(const QByteArray &pactlJson, const QString &headsetPrefix);
     // Peak of a block of signed 16-bit samples, mapped from -60..0 dBFS to 0..1.
     static double peakLevel(const QByteArray &samples);
 
@@ -86,10 +95,16 @@ private:
     void flushVolumes();
     void updateMeter();
     void updateMonitor();
+    void applyWant();
+    void saveMoved();
     static void stop(QProcess &process);
 
     Node m_sink, m_source;
     QString m_defaultSink, m_defaultSource;
+    QString m_fallbackSink, m_fallbackSource;
+    QString m_movedSink, m_movedSource;  // defaults we switched to, to undo later
+    enum Want { Leave, Fallback, Headset } m_want = Leave;
+    bool m_refreshed = false;
     QString m_error;
     int m_pendingQueries = 0;
     bool m_refreshAgain = false;

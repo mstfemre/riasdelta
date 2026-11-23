@@ -6,17 +6,25 @@ on Linux (Omarchy / Hyprland), in one small window.
 <img src="docs/screenshot.png" width="440" alt="RiasDelta">
 
 - **Battery** ring, read from the 2.4 GHz receiver.
+- **In the background** (started hidden at login; launching the app shows its
+  window, closing it hides it, `riasdelta --quit` ends it): notifications for
+  low battery (20, 10, 5%), headset connected/disconnected and a stuck
+  receiver, and optionally moving sound and microphone to the computer while
+  the headset is off.
 - **Sound**: volume, mute, and making the headset the default device.
 - **Equalizer**: AutoEq correction to the Harman target from measurements of
   this headset (leather or fabric pads), plus bass and treble, with a live
-  frequency-response curve and automatic headroom so nothing clips.
+  frequency-response curve. A lookahead limiter (swh-plugins) at the end
+  catches the loudest bass peaks, so the EQ needs only a little headroom and
+  stays loud; without it, the whole range is lowered so nothing clips.
 - **Microphone**: level, live meter, RNNoise noise suppression with an
   adjustable voice gate, boost, and "hear yourself".
 
-All processing runs inside PipeWire as filter-chain *smart filters*:
+All processing is PipeWire filter-chain *smart filters*, run as their own
+PipeWire client (`riasdelta-filters.service`, started with PipeWire):
 WirePlumber puts them in front of the headset only, and bypasses them when the
-receiver is unplugged. Changes apply live; nothing keeps running when the
-window is closed.
+receiver is unplugged. Changes apply live; a changed filter graph (an update,
+a plugin installed) restarts only that service, so apps keep playing.
 
 ## Install
 
@@ -50,9 +58,10 @@ is not answered, of `12 01` to `12 30` only `12 07` is, and nothing arrives
 unasked. The level is not updated while charging either, so the app shows the
 level only.
 
-The first time the app runs it writes
-`~/.config/pipewire/pipewire.conf.d/20-delta-s-eq.conf` and
-`21-delta-s-mic.conf` and asks to restart the sound service once.
+The app writes the filters to
+`~/.config/pipewire/riasdelta-filters.conf.d/` and starts the service itself.
+Updating from 0.3.0 or older moves them out of `pipewire.conf.d` and asks to
+restart the sound service once.
 
 ## Keyboard
 
@@ -84,4 +93,5 @@ Omarchy accent and language; without an Omarchy language it is Turkish.
 EQ data: [AutoEq](https://github.com/jaakkopasanen/AutoEq), ASUS ROG Delta S
 Core measurements by Filk. Noise suppression:
 [noise-suppression-for-voice](https://github.com/werman/noise-suppression-for-voice)
-(RNNoise). Theme and language following from the Omarchy app template.
+(RNNoise). Limiter: Steve Harris' [swh-plugins](https://github.com/swh/ladspa).
+Theme and language following from the Omarchy app template.

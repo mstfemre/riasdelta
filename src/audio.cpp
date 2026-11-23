@@ -4,11 +4,26 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QDir>
+#include <QFileInfo>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <cmath>
 
+namespace {
+QString settingsPath() { return QDir::homePath() + "/.config/riasdelta/settings.ini"; }
+}
+
 Audio::Audio(QObject *parent) : QObject(parent) {
+    dieWithApp(m_meter);
+    dieWithApp(m_monitor);
+    dieWithApp(m_subscribe);
+    {
+        QSettings ini(settingsPath(), QSettings::IniFormat);
+        m_movedSink = ini.value("alerts/movedSink").toString();
+        m_movedSource = ini.value("alerts/movedSource").toString();
+    }
     m_refreshDebounce.setSingleShot(true);
     m_refreshDebounce.setInterval(60);
     connect(&m_refreshDebounce, &QTimer::timeout, this, &Audio::refresh);
@@ -100,6 +115,8 @@ void Audio::runQuery(const QStringList &args, std::function<void(const QByteArra
         done(code == 0 && status == QProcess::NormalExit ? process->readAllStandardOutput() : QByteArray());
         process->deleteLater();
         if (--m_pendingQueries == 0) {
+            m_refreshed = true;
+            applyWant();
             emit stateChanged();
             if (m_refreshAgain) {
                 m_refreshAgain = false;
@@ -122,6 +139,7 @@ void Audio::refresh() {
     const bool wasPresent = m_sink.found;
     runQuery({"list", "sinks"}, [this, wasPresent](const QByteArray &out) {
         m_sink = findNode(out, SinkPrefix);
+        m_fallbackSink = fallbackNode(out, SinkPrefix);
         if (m_sink.found != wasPresent) {
             emit presenceChanged(m_sink.found);
             updateMeter();
@@ -131,6 +149,7 @@ void Audio::refresh() {
     runQuery({"list", "sources"}, [this](const QByteArray &out) {
         const QString before = m_source.name;
         m_source = findNode(out, SourcePrefix);
+        m_fallbackSource = fallbackNode(out, SourcePrefix);
         if (m_source.name != before)
             updateMeter();
     });
@@ -166,6 +185,76 @@ Audio::Node Audio::findNode(const QByteArray &pactlJson, const QString &prefix) 
         break;
     }
     return node;
+}
+
+QString Audio::fallbackNode(const QByteArray &pactlJson, const QString &headsetPrefix) {
+    QString best;
+    int bestPriority = -1;
+    const QJsonArray list = QJsonDocument::fromJson(pactlJson).array();
+    for (const auto &value : list) {
+        const QJsonObject object = value.toObject();
+        const QString name = object.value("name").toString();
+        if (name.startsWith(headsetPrefix) || name.endsWith(".monitor") || name.startsWith("effect_"))
+            continue;
+        const QJsonObject props = object.value("properties").toObject();
+        if (!props.contains("device.api"))
+            continue;  // virtual sinks, loopbacks, null sinks
+        const int priority = props.value("priority.session").toString().toInt();
+        if (priority > bestPriority) {
+            bestPriority = priority;
+            best = name;
+        }
+    }
+    return best;
+}
+
+void Audio::moveToFallback() {
+    m_want = Fallback;
+    applyWant();
+}
+
+void Audio::returnToHeadset() {
+    if (m_movedSink.isEmpty() && m_movedSource.isEmpty())
+        return;
+    m_want = Headset;
+    applyWant();
+}
+
+void Audio::applyWant() {
+    // Acts once on fresh data, then leaves the defaults to the user.
+    if (m_want == Leave || !m_refreshed || m_pendingQueries > 0)
+        return;
+    if (!m_sink.found) {
+        if (m_want == Fallback)
+            m_want = Leave;  // unplugged: WirePlumber has already moved on
+        return;
+    }
+    if (m_want == Fallback) {
+        if (m_defaultSink == m_sink.name && !m_fallbackSink.isEmpty()) {
+            runQuiet("pactl", {"set-default-sink", m_fallbackSink});
+            m_movedSink = m_fallbackSink;
+        }
+        if (m_source.found && m_defaultSource == m_source.name && !m_fallbackSource.isEmpty()) {
+            runQuiet("pactl", {"set-default-source", m_fallbackSource});
+            m_movedSource = m_fallbackSource;
+        }
+    } else {
+        if (!m_movedSink.isEmpty() && m_defaultSink == m_movedSink)
+            runQuiet("pactl", {"set-default-sink", m_sink.name});
+        if (!m_movedSource.isEmpty() && m_source.found && m_defaultSource == m_movedSource)
+            runQuiet("pactl", {"set-default-source", m_source.name});
+        m_movedSink.clear();
+        m_movedSource.clear();
+    }
+    m_want = Leave;
+    saveMoved();
+}
+
+void Audio::saveMoved() {
+    QDir().mkpath(QFileInfo(settingsPath()).absolutePath());
+    QSettings ini(settingsPath(), QSettings::IniFormat);
+    ini.setValue("alerts/movedSink", m_movedSink);
+    ini.setValue("alerts/movedSource", m_movedSource);
 }
 
 QString Audio::defaultName(const QByteArray &infoJson, const char *key) {

@@ -1,10 +1,13 @@
 QT += core gui qml quick quickcontrols2
 
 CONFIG += c++17 release
+VERSION = 0.4.0
+DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 TARGET = riasdelta
 TEMPLATE = app
 
 HEADERS += \
+    src/alerts.h \
     src/audio.h \
     src/battery.h \
     src/processing.h \
@@ -14,6 +17,7 @@ HEADERS += \
 
 SOURCES += \
     src/main.cpp \
+    src/alerts.cpp \
     src/audio.cpp \
     src/battery.cpp \
     src/processing.cpp \

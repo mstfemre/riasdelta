@@ -7,6 +7,7 @@
 #include <QtTest>
 #include <cmath>
 
+#include "alerts.h"
 #include "audio.h"
 #include "battery.h"
 #include "processing.h"
@@ -46,6 +47,111 @@ private slots:
         const double before = Processing::preampFor(s);
         s.bass = 6;
         QVERIFY(Processing::preampFor(s) < before - 3);
+    }
+
+    void limiterKeepsLessHeadroom()
+    {
+        // The user's settings that sounded quiet: -11.2 dB without a limiter.
+        Processing::Settings s;
+        s.preset = "harman-fabric";
+        s.bass = 5;
+        s.treble = 1;
+        const double plain = Processing::preampFor(s), limited = Processing::preampFor(s, true);
+        QVERIFY2(plain <= -11, qPrintable(QString::number(plain)));
+        QVERIFY(std::abs(limited - (plain + Processing::LimiterAllowance)) < 0.15);
+        // The preset alone rises a little over the allowance: almost no preamp.
+        s.bass = 0;
+        s.treble = 0;
+        const double preset = Processing::preampFor(s, true);
+        QVERIFY2(preset <= 0 && preset > -1, qPrintable(QString::number(preset)));
+        // A curve that never rises above the allowance needs none at all.
+        s.preset = "flat";
+        s.bass = 4;
+        QCOMPARE(Processing::preampFor(s, true), 0.0);
+        s.eqEnabled = false;
+        QCOMPARE(Processing::preampFor(s, true), 0.0);
+    }
+
+    void limiterEndsTheGraph()
+    {
+        Processing::Settings s;
+        const QString eq = Processing::eqConfig(s, "sink.x", true);
+        QVERIFY(eq.contains("plugin = \"fast_lookahead_limiter_1913\" label = fastLookaheadLimiter"));
+        QVERIFY(eq.contains("{ output = \"treble:Out\" input = \"lim:Input 1\" }"));
+        QVERIFY(eq.contains("outputs = [ \"lim:Output 1\" ]"));
+        const QString plain = Processing::eqConfig(s, "sink.x");
+        QVERIFY(!plain.contains("lim"));
+        QVERIFY(plain.contains("outputs = [ \"treble:Out\" ]"));
+    }
+
+    // ---- alerts ----------------------------------------------------------------
+
+    void alertsStayQuietAtStartup()
+    {
+        Alerts::Tracker t;
+        QVERIFY(t.update(Battery::Known, 80).isEmpty());  // already on at login
+        Alerts::Tracker u;
+        QVERIFY(u.update(Battery::HeadsetOff, -1).isEmpty());  // already off at login
+        QCOMPARE(u.update(Battery::Known, 80), QList<Alerts::Event>{Alerts::Connected});
+    }
+
+    void alertsFollowTheHeadset()
+    {
+        Alerts::Tracker t;
+        t.update(Battery::Known, 80);
+        QCOMPARE(t.update(Battery::HeadsetOff, -1), QList<Alerts::Event>{Alerts::Disconnected});
+        QVERIFY(t.update(Battery::HeadsetOff, -1).isEmpty());  // once
+        QCOMPARE(t.update(Battery::Known, 79), QList<Alerts::Event>{Alerts::Connected});
+        // Unplugging the receiver is not "headset off"; plugging back is quiet.
+        QVERIFY(t.update(Battery::NoDongle, -1).isEmpty());
+        QVERIFY(t.update(Battery::Known, 79).isEmpty());
+    }
+
+    void lowBatteryWarnsOncePerThreshold()
+    {
+        Alerts::Tracker t;
+        int low = 0;
+        QVERIFY(t.update(Battery::Known, 25, &low).isEmpty());
+        QCOMPARE(t.update(Battery::Known, 20, &low), QList<Alerts::Event>{Alerts::Low});
+        QCOMPARE(low, 20);
+        QVERIFY(t.update(Battery::Known, 19, &low).isEmpty());
+        QVERIFY(t.update(Battery::Known, 15, &low).isEmpty());
+        QCOMPARE(t.update(Battery::Known, 10, &low), QList<Alerts::Event>{Alerts::Low});
+        QCOMPARE(low, 10);
+        // Starting low warns once, at the lowest threshold crossed.
+        Alerts::Tracker u;
+        QCOMPARE(u.update(Battery::Known, 4, &low), QList<Alerts::Event>{Alerts::Low});
+        QCOMPARE(low, 5);
+        QVERIFY(u.update(Battery::Known, 3, &low).isEmpty());
+        // Charged: the level jumps up and the warnings re-arm.
+        QVERIFY(u.update(Battery::Known, 90, &low).isEmpty());
+        QCOMPARE(u.update(Battery::Known, 20, &low), QList<Alerts::Event>{Alerts::Low});
+    }
+
+    void hungReceiverWarnsOnce()
+    {
+        Alerts::Tracker t;
+        QCOMPARE(t.update(Battery::Unresponsive, -1), QList<Alerts::Event>{Alerts::ReceiverHung});
+        QVERIFY(t.update(Battery::Unresponsive, -1).isEmpty());
+        t.update(Battery::NoDongle, -1);
+        QCOMPARE(t.update(Battery::Unresponsive, -1), QList<Alerts::Event>{Alerts::ReceiverHung});
+    }
+
+    void fallbackSkipsHeadsetFiltersAndMonitors()
+    {
+        const QByteArray sinks = R"([
+            {"name":"alsa_output.usb-Generic_ROG_DELTA_S_WIRELESS_X-00.analog-stereo","properties":{"device.api":"alsa","priority.session":"1009"}},
+            {"name":"effect_input.delta_s_eq","properties":{"priority.session":"5000"}},
+            {"name":"alsa_output.pci-0000_00_1f.3.analog-stereo","properties":{"device.api":"alsa","priority.session":"2000"}},
+            {"name":"alsa_output.pci-0000_01_00.1.hdmi-stereo","properties":{"device.api":"alsa","priority.session":"1100"}},
+            {"name":"rdtest_null","properties":{"priority.session":"9000"}}])";
+        QCOMPARE(Audio::fallbackNode(sinks, Audio::SinkPrefix), QString("alsa_output.pci-0000_00_1f.3.analog-stereo"));
+        const QByteArray sources = R"([
+            {"name":"alsa_output.pci-0000_00_1f.3.analog-stereo.monitor","properties":{"device.api":"alsa","priority.session":"3000"}},
+            {"name":"effect_output.delta_s_mic","properties":{"device.api":"alsa","priority.session":"3000"}},
+            {"name":"alsa_input.pci-0000_00_1f.3.analog-stereo","properties":{"device.api":"alsa","priority.session":"2009"}}])";
+        QCOMPARE(Audio::fallbackNode(sources, Audio::SourcePrefix), QString("alsa_input.pci-0000_00_1f.3.analog-stereo"));
+        QCOMPARE(Audio::fallbackNode("[]", Audio::SinkPrefix), QString());
     }
 
     void eqOffZeroesEverything()
@@ -98,6 +204,11 @@ private slots:
         QVERIFY(eq.contains("name = b10 label = bq_peaking"));
         QVERIFY(eq.contains("{ output = \"bass:Out\" input = \"treble:In\" }"));
         QVERIFY(eq.contains("filter.smart.target = { node.name = \"sink.x\" }"));
+        // Without a name: any Delta S receiver, whatever its serial.
+        QVERIFY(Processing::eqConfig(s, {}).contains(
+            "filter.smart.target = { api.alsa.card.name = \"ROG DELTA S WIRELESS\" media.class = \"Audio/Sink\" }"));
+        QVERIFY(Processing::micConfig(s, true, {}).contains(
+            "filter.smart.target = { api.alsa.card.name = \"ROG DELTA S WIRELESS\" media.class = \"Audio/Source\" }"));
         const QString mic = Processing::micConfig(s, true, "src.x");
         QVERIFY(mic.contains("label = noise_suppressor_mono"));
         QVERIFY(mic.contains("{ output = \"hp:Out\" input = \"mix:In 2\" }"));
