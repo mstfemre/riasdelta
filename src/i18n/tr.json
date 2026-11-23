@@ -49,10 +49,10 @@
   "Quit": "Çık",
   "Battery": "Pil",
   "Charging": "Şarj oluyor",
-  "On battery": "Pilde",
   "No access to the receiver": "Alıcıya erişim yok",
   "Reading…": "Okunuyor…",
   "Default device": "Varsayılan cihaz",
   "Sound and microphone go through this headset": "Ses ve mikrofon bu kulaklıktan geçiyor",
-  "Use EQ": "EQ kullan"
+  "Use EQ": "EQ kullan",
+  "Battery level": "Pil seviyesi"
 }

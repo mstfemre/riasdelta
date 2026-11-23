@@ -50,6 +50,9 @@ public:
     static QString findControlNode(const QString &sysClassHidraw);
     static QList<QByteArray> queries();
     static Reading parseReport(const QByteArray &report);
+    // The headset never says it is charging; a level that went up means it is,
+    // one that went down means it is not, and an unchanged one keeps the guess.
+    static bool inferCharging(int previousLevel, int level, bool wasCharging);
 
 signals:
     void changed();

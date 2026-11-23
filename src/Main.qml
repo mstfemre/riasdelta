@@ -137,7 +137,7 @@ ApplicationWindow {
                             GlassText {
                                 Layout.fillWidth: true
                                 text: !win.present ? qsTr("Receiver not plugged in")
-                                    : battery.state === Battery.Known ? (battery.charging ? qsTr("Charging") : qsTr("On battery"))
+                                    : battery.state === Battery.Known ? (battery.charging ? qsTr("Charging") : qsTr("Battery level"))
                                     : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
                                     : battery.state === Battery.NoPermission ? qsTr("No access to the receiver")
                                     : qsTr("Reading…")
