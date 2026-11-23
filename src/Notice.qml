@@ -14,14 +14,14 @@ Rectangle {
 
     Layout.fillWidth: true
     implicitHeight: row.implicitHeight + 24
-    radius: Math.min(12, theme.radius)
+    radius: Math.min(Style.panelRadius, Math.max(theme.radius, 8))
     color: Qt.rgba(tone.r, tone.g, tone.b, 0.12)
     border.color: Qt.rgba(tone.r, tone.g, tone.b, 0.35)
 
     RowLayout {
         id: row
         anchors.fill: parent
-        anchors.margins: 12
+        anchors.margins: 14
         spacing: 10
         Text {
             text: notice.icon
@@ -30,28 +30,25 @@ Rectangle {
             color: notice.tone
             Layout.alignment: Qt.AlignTop
         }
-        Text {
+        GlassText {
             Layout.fillWidth: true
             text: notice.text
             wrapMode: Text.WordWrap
-            font.family: Style.family
-            font.pixelSize: 12
-            color: Style.label
-            lineHeight: 1.15
+            font.pixelSize: 13
+            lineHeight: 1.12
         }
         Rectangle {
             visible: notice.action !== ""
             implicitWidth: label.implicitWidth + 20
-            implicitHeight: 28
-            radius: Math.min(8, theme.radius)
+            implicitHeight: 30
+            radius: height / 2
             color: area.containsMouse ? Qt.lighter(notice.tone, 1.1) : notice.tone
             opacity: notice.busy ? 0.5 : 1
-            Text {
+            GlassText {
                 id: label
                 anchors.centerIn: parent
                 text: notice.action
-                font.family: Style.family
-                font.pixelSize: 12
+                font.pixelSize: 13
                 font.weight: Font.DemiBold
                 color: "#111"
             }

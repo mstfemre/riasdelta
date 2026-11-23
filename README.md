@@ -3,6 +3,8 @@
 Battery, sound, EQ and microphone settings for the **ASUS ROG Delta S Wireless**
 on Linux (Omarchy / Hyprland), in one small window.
 
+<img src="docs/screenshot.png" width="440" alt="RiasDelta">
+
 - **Battery** ring with charging state, read from the 2.4 GHz receiver.
 - **Sound**: volume, mute, and making the headset the default device.
 - **Equalizer**: AutoEq correction to the Harman target from measurements of
@@ -28,6 +30,19 @@ The package adds two udev rules:
   interface (battery).
 - `95-riasdelta-levels.rules` keeps the receiver's hardware volume stages at
   their maximum, so PipeWire's software volume is the only attenuation.
+
+and `/usr/share/omarchy-platform/audio.json`, which tells the Omarchy shell to
+leave the EQ and microphone filter nodes out of its device lists, so the
+headset shows up once.
+
+## Battery protocol
+
+The receiver's vendor interface (usage page FF00, 64-byte reports without a
+report ID) speaks the ROG headset protocol of the Delta II and Pelta, one byte
+earlier because their 0xCC report ID is missing. Sending `12 07` is answered
+with `12 07 00 00 xx LL`, where `LL` is the level in percent (0xFE: not
+reported yet). `FF AA` means there is nothing to answer, as while the headset
+is off. The app only ever sends that query.
 
 The first time the app runs it writes
 `~/.config/pipewire/pipewire.conf.d/20-delta-s-eq.conf` and

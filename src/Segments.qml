@@ -1,47 +1,65 @@
 import QtQuick
 import QtQuick.Layouts
 
-// A segmented picker: one pill per option, the chosen one filled with the accent.
+// A glass segmented control with a sliding thumb, as in RiasPods.
 Rectangle {
     id: root
     property var options: []      // [{ id, name }]
     property string current: ""
     signal picked(string id)
 
-    Layout.fillWidth: true
-    implicitHeight: 34
-    radius: Math.min(10, theme.radius)
-    color: Style.fill
+    readonly property int index: {
+        for (let i = 0; i < options.length; i++)
+            if (options[i].id === current)
+                return i
+        return -1
+    }
+    readonly property real segment: (width - 6) / Math.max(1, options.length)
 
-    RowLayout {
-        anchors.fill: parent
-        anchors.margins: 3
-        spacing: 3
+    Layout.fillWidth: true
+    implicitHeight: 40
+    radius: height / 2
+    color: Style.well
+    border.color: Qt.rgba(1, 1, 1, 0.12)
+
+    Rectangle {
+        visible: root.index >= 0
+        x: 3 + root.index * root.segment
+        y: 3
+        width: root.segment
+        height: parent.height - 6
+        radius: height / 2
+        color: Qt.rgba(1, 1, 1, 0.24)
+        border.color: Qt.rgba(1, 1, 1, 0.38)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.34) }
+            GradientStop { position: 0.6; color: Qt.rgba(1, 1, 1, 0.22) }
+        }
+        Behavior on x { SpringAnimation { spring: 4.5; damping: 0.38; mass: 0.9 } }
+    }
+
+    Row {
+        x: 3
+        y: 3
         Repeater {
             model: root.options
-            delegate: Rectangle {
+            delegate: Item {
                 required property var modelData
-                readonly property bool chosen: modelData.id === root.current
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                radius: Math.max(0, root.radius - 3)
-                color: chosen ? theme.accent : area.containsMouse ? Style.fill : "transparent"
-                Behavior on color { ColorAnimation { duration: 120 } }
-                Text {
+                required property int index
+                width: root.segment
+                height: root.height - 6
+                GlassText {
                     anchors.centerIn: parent
-                    width: parent.width - 8
+                    width: parent.width - 10
                     horizontalAlignment: Text.AlignHCenter
                     text: modelData.name
                     elide: Text.ElideRight
-                    font.family: Style.family
-                    font.pixelSize: 12
-                    font.weight: chosen ? Font.DemiBold : Font.Normal
-                    color: chosen ? theme.accentForeground : Style.secondary
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    color: index === root.index ? Style.label : Style.secondary
                 }
                 MouseArea {
-                    id: area
                     anchors.fill: parent
-                    hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.picked(modelData.id)
                 }

@@ -1,7 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
 
-// A labelled slider. Bipolar sliders (bass, treble) fill from their middle.
+// A labelled slider row of a panel, as RiasPods lays one out: the title at
+// 15 px, the value on the right in the secondary color, a 6 px track with a
+// white knob. Bipolar sliders (bass, treble) fill from their middle.
 // While the hand is on it the slider shows its own value, so updates coming
 // back from PipeWire can't make it jump under the pointer.
 ColumnLayout {
@@ -20,7 +22,11 @@ ColumnLayout {
     signal moved(real value)
 
     Layout.fillWidth: true
-    spacing: 8
+    Layout.leftMargin: 18
+    Layout.rightMargin: 16
+    Layout.topMargin: 12
+    Layout.bottomMargin: 10
+    spacing: 6
 
     function snap(v) {
         v = Math.max(from, Math.min(to, v))
@@ -31,26 +37,23 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         visible: root.label !== ""
-        Text {
+        GlassText {
             Layout.fillWidth: true
             text: root.label
-            font.family: Style.family
-            font.pixelSize: 13
-            color: Style.secondary
+            font.pixelSize: 15
             elide: Text.ElideRight
         }
-        Text {
+        GlassText {
             text: root.valueText
-            font.family: Style.family
-            font.pixelSize: 13
+            font.pixelSize: 14
             font.features: { "tnum": 1 }
-            color: Style.label
+            color: Style.secondary
         }
     }
 
     Item {
         Layout.fillWidth: true
-        implicitHeight: 22
+        implicitHeight: 26
 
         Rectangle {
             id: track
@@ -58,7 +61,7 @@ ColumnLayout {
             width: parent.width
             height: 6
             radius: 3
-            color: Style.fill
+            color: Qt.rgba(1, 1, 1, 0.18)
 
             Rectangle {
                 readonly property real zero: root.bipolar ? root.ratio(0) : 0
@@ -67,7 +70,7 @@ ColumnLayout {
                 width: Math.abs(at - zero) * track.width
                 height: parent.height
                 radius: 3
-                color: theme.accent
+                color: Qt.rgba(1, 1, 1, 0.9)
             }
             Rectangle {
                 visible: root.bipolar
@@ -80,15 +83,15 @@ ColumnLayout {
             }
         }
         Rectangle {
-            width: 18
-            height: 18
-            radius: 9
+            width: 22
+            height: 22
+            radius: 11
             anchors.verticalCenter: parent.verticalCenter
             x: root.ratio(root.shown) * (parent.width - width)
             color: "white"
-            border.color: Qt.rgba(0, 0, 0, 0.25)
-            scale: area.pressed ? 1.12 : 1
-            Behavior on scale { NumberAnimation { duration: 100 } }
+            border.color: Qt.rgba(0, 0, 0, 0.12)
+            scale: area.pressed ? 1.15 : 1
+            Behavior on scale { NumberAnimation { duration: 140 } }
         }
         MouseArea {
             id: area
@@ -98,7 +101,7 @@ ColumnLayout {
             preventStealing: true
             cursorShape: Qt.PointingHandCursor
             function update(mx) {
-                root.dragValue = root.snap(root.from + Math.max(0, Math.min(1, (mx - 9) / (width - 18))) * (root.to - root.from))
+                root.dragValue = root.snap(root.from + Math.max(0, Math.min(1, (mx - 11) / (width - 22))) * (root.to - root.from))
                 root.moved(root.dragValue)
             }
             onPressed: mouse => update(mouse.x)
