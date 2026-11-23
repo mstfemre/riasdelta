@@ -13,9 +13,10 @@ constexpr int ReportSize = 64;
 
 Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QObject *parent)
     : QObject(parent), m_sys(sysClassHidraw), m_dev(devDirectory) {
-    // The headset reports its level slowly and it changes slowly; once a
-    // minute is plenty and keeps the radio link quiet.
-    m_poll.setInterval(60 * 1000);
+    // The receiver answers from what the headset last told it, so asking is
+    // cheap; every 30 s keeps the shown level current without busying the
+    // radio link. Coming back to the window asks at once (rescan).
+    m_poll.setInterval(30 * 1000);
     connect(&m_poll, &QTimer::timeout, this, &Battery::query);
     m_answerTimeout.setSingleShot(true);
     m_answerTimeout.setInterval(1500);
@@ -54,8 +55,12 @@ void Battery::rescan() {
         return;
     }
     const QString path = m_dev + "/" + node;
-    if (m_fd >= 0 && path == m_device)
+    if (m_fd >= 0 && path == m_device) {
+        // Same receiver: just ask again, so coming back to the window always
+        // shows the level as of now.
+        query();
         return;
+    }
     close();
     m_device = path;
     m_fd = ::open(QFile::encodeName(path).constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
