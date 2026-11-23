@@ -48,11 +48,11 @@
   "This help": "Bu yardım",
   "Quit": "Çık",
   "Battery": "Pil",
-  "Charging": "Şarj oluyor",
   "No access to the receiver": "Alıcıya erişim yok",
   "Reading…": "Okunuyor…",
   "Default device": "Varsayılan cihaz",
   "Sound and microphone go through this headset": "Ses ve mikrofon bu kulaklıktan geçiyor",
   "Use EQ": "EQ kullan",
-  "Battery level": "Pil seviyesi"
+  "Battery level": "Pil seviyesi",
+  "This headset does not report charging, and its level is not updated while it charges; the light on the headset shows it.": "Bu kulaklık şarj olduğunu bildirmiyor ve şarj olurken yüzdeyi güncellemiyor; şarjı kulaklığın üzerindeki ışık gösterir."
 }

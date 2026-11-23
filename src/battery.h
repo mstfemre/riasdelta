@@ -13,7 +13,6 @@ class Battery : public QObject {
     Q_OBJECT
     Q_PROPERTY(State state READ state NOTIFY changed)
     Q_PROPERTY(int level READ level NOTIFY changed)
-    Q_PROPERTY(bool charging READ charging NOTIFY changed)
     Q_PROPERTY(QString device READ device NOTIFY changed)
 
 public:
@@ -30,7 +29,6 @@ public:
         bool valid = false;
         bool headsetOff = false;
         int level = -1;
-        bool charging = false;
     };
 
     explicit Battery(const QString &sysClassHidraw = "/sys/class/hidraw", const QString &devDirectory = "/dev",
@@ -39,7 +37,6 @@ public:
 
     State state() const { return m_state; }
     int level() const { return m_level; }
-    bool charging() const { return m_charging; }
     QString device() const { return m_device; }
 
     // Look for the receiver again (it was plugged in, or permissions changed).
@@ -50,9 +47,6 @@ public:
     static QString findControlNode(const QString &sysClassHidraw);
     static QList<QByteArray> queries();
     static Reading parseReport(const QByteArray &report);
-    // The headset never says it is charging; a level that went up means it is,
-    // one that went down means it is not, and an unchanged one keeps the guess.
-    static bool inferCharging(int previousLevel, int level, bool wasCharging);
 
 signals:
     void changed();
@@ -67,6 +61,5 @@ private:
     std::unique_ptr<QSocketNotifier> m_notifier;
     State m_state = NoDongle;
     int m_level = -1;
-    bool m_charging = false;
     QTimer m_poll, m_answerTimeout;
 };

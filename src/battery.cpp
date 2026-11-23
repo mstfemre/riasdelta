@@ -113,10 +113,8 @@ void Battery::readReports() {
             setState(HeadsetOff);
             continue;
         }
-        const bool charging = inferCharging(m_level, reading.level, m_charging);
-        const bool moved = reading.level != m_level || charging != m_charging;
+        const bool moved = reading.level != m_level;
         m_level = reading.level;
-        m_charging = charging;
         if (moved || m_state != Known) {
             m_state = Known;
             emit changed();
@@ -128,10 +126,8 @@ void Battery::setState(State state) {
     if (state == m_state)
         return;
     m_state = state;
-    if (state != Known) {
+    if (state != Known)
         m_level = -1;
-        m_charging = false;
-    }
     emit changed();
 }
 
@@ -143,10 +139,11 @@ void Battery::setState(State state) {
 // answer of FF AA is the firmware saying it has nothing to answer with, which
 // happens while the headset is off.
 //
-// Nothing says whether it is charging: on the cable the answer is byte for
-// byte the same, 12 08 (charging, on the Delta II) goes unanswered, and no
-// other 12 xx is answered but 12 00 (firmware). So charging is inferred from
-// the level rising (inferCharging).
+// Nothing says whether it is charging: on the cable (charge light on) the
+// answer is byte for byte the same, 12 08 (charging, on the Delta II) goes
+// unanswered, no other 12 xx is answered but 12 00 (firmware), and nothing
+// arrives unasked. The level is not even updated while charging (it kept
+// falling on the cable), so charging can't be inferred from it either.
 
 QList<QByteArray> Battery::queries() {
     return {QByteArray("\x12\x07", 2)};
@@ -168,14 +165,4 @@ Battery::Reading Battery::parseReport(const QByteArray &report) {
     else
         reading.level = level;
     return reading;
-}
-
-bool Battery::inferCharging(int previousLevel, int level, bool wasCharging) {
-    if (previousLevel < 0 || level < 0)
-        return wasCharging && level >= 0;
-    if (level > previousLevel)
-        return true;
-    if (level < previousLevel)
-        return false;
-    return wasCharging;
 }

@@ -129,6 +129,7 @@ ApplicationWindow {
                 Card {
                     title: qsTr("Battery")
                     dimmed: !win.present
+                    footer: qsTr("This headset does not report charging, and its level is not updated while it charges; the light on the headset shows it.")
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -138,7 +139,6 @@ ApplicationWindow {
                         spacing: 16
                         BatteryRing {
                             level: battery.state === Battery.Known ? battery.level : -1
-                            charging: battery.state === Battery.Known && battery.charging
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -154,7 +154,7 @@ ApplicationWindow {
                             GlassText {
                                 Layout.fillWidth: true
                                 text: !win.present ? qsTr("Receiver not plugged in")
-                                    : battery.state === Battery.Known ? (battery.charging ? qsTr("Charging") : qsTr("Battery level"))
+                                    : battery.state === Battery.Known ? qsTr("Battery level")
                                     : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
                                     : battery.state === Battery.NoPermission ? qsTr("No access to the receiver")
                                     : qsTr("Reading…")
