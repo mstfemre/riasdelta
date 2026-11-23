@@ -1,5 +1,5 @@
 pkgname=riasdelta
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Battery, sound, EQ and microphone settings for the ASUS ROG Delta S Wireless'
 arch=('x86_64' 'aarch64')
@@ -23,4 +23,9 @@ package() {
   install -Dm644 "$startdir/riasdelta.desktop" "$pkgdir/usr/share/applications/riasdelta.desktop"
   install -Dm644 "$startdir/70-riasdelta.rules" "$pkgdir/usr/lib/udev/rules.d/70-riasdelta.rules"
   install -Dm644 "$startdir/95-riasdelta-levels.rules" "$pkgdir/usr/lib/udev/rules.d/95-riasdelta-levels.rules"
+  # The EQ and microphone filters are PipeWire nodes of their own (WirePlumber
+  # only takes an Audio/Sink or Audio/Source as a smart filter). The Omarchy
+  # shell reads its list of nodes to leave out from this fixed path, so the
+  # headset is listed once, and picking it plays through the EQ.
+  install -Dm644 "$startdir/omarchy-audio.json" "$pkgdir/usr/share/omarchy-platform/audio.json"
 }

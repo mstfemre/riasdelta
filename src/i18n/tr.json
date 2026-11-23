@@ -16,7 +16,6 @@
   "Sound": "Ses",
   "Volume": "Ses seviyesi",
   "Muted": "Sessiz",
-  "Default sound and microphone device": "Varsayılan ses ve mikrofon cihazı",
   "Another device is the default": "Varsayılan cihaz başka",
   "Make default": "Varsayılan yap",
   "Equalizer": "Ekolayzer",
@@ -47,5 +46,13 @@
   "EQ presets": "EQ ön ayarları",
   "Noise suppression on or off": "Gürültü engelleme aç/kapat",
   "This help": "Bu yardım",
-  "Quit": "Çık"
+  "Quit": "Çık",
+  "Battery": "Pil",
+  "Charging": "Şarj oluyor",
+  "On battery": "Pilde",
+  "No access to the receiver": "Alıcıya erişim yok",
+  "Reading…": "Okunuyor…",
+  "Default device": "Varsayılan cihaz",
+  "Sound and microphone go through this headset": "Ses ve mikrofon bu kulaklıktan geçiyor",
+  "Use EQ": "EQ kullan"
 }

@@ -5,12 +5,12 @@ import QtQuick
 Item {
     id: meter
     property real level: 0
-    implicitHeight: 8
+    implicitHeight: 6
 
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: Style.fill
+        color: Qt.rgba(1, 1, 1, 0.12)
         clip: true
 
         Rectangle {

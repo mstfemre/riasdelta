@@ -133,12 +133,31 @@ void Battery::setState(State state) {
 }
 
 // ---- protocol ----------------------------------------------------------------
-// Filled in from the receiver's answers; see README "Battery protocol".
+// The receiver speaks the ROG headset protocol of the Delta II and Pelta, minus
+// their 0xCC report ID, so every byte sits one place earlier: "12 07" (get,
+// status) is answered with "12 07 00 00 xx LL", LL the level in percent. 0xFE
+// there means the headset has not reported yet (it is off or just woke). An
+// answer of FF AA is the firmware saying it has nothing to answer with, which
+// happens while the headset is off.
 
 QList<QByteArray> Battery::queries() {
-    return {};
+    return {QByteArray("\x12\x07", 2)};
 }
 
-Battery::Reading Battery::parseReport(const QByteArray &) {
-    return {};
+Battery::Reading Battery::parseReport(const QByteArray &report) {
+    Reading reading;
+    if (report.size() >= 2 && quint8(report[0]) == 0xFF && quint8(report[1]) == 0xAA) {
+        reading.valid = true;
+        reading.headsetOff = true;
+        return reading;
+    }
+    if (report.size() < 6 || quint8(report[0]) != 0x12 || quint8(report[1]) != 0x07)
+        return reading;
+    reading.valid = true;
+    const int level = quint8(report[5]);
+    if (level > 100)
+        reading.headsetOff = true;
+    else
+        reading.level = level;
+    return reading;
 }

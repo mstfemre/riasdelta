@@ -176,6 +176,24 @@ private slots:
         QCOMPARE(Battery::findControlNode(dir.path()), QString("hidraw4"));
     }
 
+    void readsTheLevelFromTheStatusAnswer()
+    {
+        QCOMPARE(Battery::queries(), QList<QByteArray>{QByteArray("\x12\x07", 2)});
+        // Captured from a Delta S Wireless at 90 %.
+        QByteArray answer(64, '\0');
+        answer.replace(0, 6, QByteArray("\x12\x07\x00\x00\x02\x5a", 6));
+        auto r = Battery::parseReport(answer);
+        QVERIFY(r.valid);
+        QVERIFY(!r.headsetOff);
+        QCOMPARE(r.level, 90);
+
+        answer[5] = char(0xFE);  // not reported yet
+        QVERIFY(Battery::parseReport(answer).headsetOff);
+        QVERIFY(Battery::parseReport(QByteArray("\xff\xaa", 2)).headsetOff);
+        // Answers to other commands are left alone.
+        QVERIFY(!Battery::parseReport(QByteArray("\x12\x00\x00\x00\x14\x00", 6)).valid);
+    }
+
     void noReceiverMeansNoDongle()
     {
         QTemporaryDir dir;

@@ -6,8 +6,8 @@ import RiasDelta
 
 ApplicationWindow {
     id: win
-    width: 420
-    height: 880
+    width: 440
+    height: 900
     minimumWidth: 380
     minimumHeight: 560
     visible: true
@@ -63,81 +63,97 @@ ApplicationWindow {
         Flickable {
             id: flick
             anchors.fill: parent
-            contentHeight: page.implicitHeight + 32
+            contentHeight: page.implicitHeight + 56
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             ColumnLayout {
                 id: page
-                x: 16
-                y: 16
-                width: flick.width - 32
-                spacing: 12
+                x: 24
+                y: 30
+                width: flick.width - 48
+                spacing: 22
 
-                // ---- header: the headset and its battery -------------------
-                RowLayout {
+                // ---- header: name and connection, as RiasPods ---------------
+                ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.bottomMargin: 4
-                    spacing: 14
-
-                    Rectangle {
-                        implicitWidth: 56
-                        implicitHeight: 56
-                        radius: Math.min(16, theme.radius)
-                        color: Style.fill
-                        Text {
-                            anchors.centerIn: parent
-                            text: "\u{F02CB}"
-                            font.family: Style.icons
-                            font.pixelSize: 30
-                            color: win.present ? theme.accent : Style.tertiary
-                        }
-                    }
-                    ColumnLayout {
+                    spacing: 3
+                    GlassText {
                         Layout.fillWidth: true
-                        spacing: 3
-                        Text {
+                        text: "ROG Delta S Wireless"
+                        font.pixelSize: 26
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: -0.5
+                        elide: Text.ElideRight
+                    }
+                    RowLayout {
+                        spacing: 7
+                        Rectangle {
+                            implicitWidth: 8
+                            implicitHeight: 8
+                            radius: 4
+                            color: !win.present ? Style.red
+                                 : battery.state === Battery.HeadsetOff ? Style.yellow : Style.green
+                        }
+                        GlassText {
                             Layout.fillWidth: true
-                            text: "ROG Delta S Wireless"
-                            font.family: Style.display
-                            font.pixelSize: 19
-                            font.weight: Font.Bold
-                            color: Style.label
+                            text: !win.present ? qsTr("Receiver not plugged in")
+                                : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
+                                : qsTr("Connected · 2.4 GHz")
+                            color: Style.secondary
+                            font.pixelSize: 14
                             elide: Text.ElideRight
                         }
-                        RowLayout {
-                            spacing: 6
-                            Rectangle {
-                                implicitWidth: 7
-                                implicitHeight: 7
-                                radius: 3.5
-                                color: !win.present ? Style.tertiary
-                                     : battery.state === Battery.HeadsetOff ? Style.yellow : Style.green
+                    }
+                }
+
+                // ---- battery --------------------------------------------------
+                Card {
+                    title: qsTr("Battery")
+                    dimmed: !win.present
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: 16
+                        Layout.topMargin: 12
+                        Layout.bottomMargin: 12
+                        spacing: 16
+                        BatteryRing {
+                            level: battery.state === Battery.Known ? battery.level : -1
+                            charging: battery.state === Battery.Known && battery.charging
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            GlassText {
+                                text: battery.state === Battery.Known
+                                      ? Number(battery.level).toLocaleString(Qt.locale(), 'f', 0) + "%"
+                                      : "—"
+                                font.pixelSize: 22
+                                font.weight: Font.Medium
+                                font.features: { "tnum": 1 }
                             }
-                            Text {
+                            GlassText {
                                 Layout.fillWidth: true
                                 text: !win.present ? qsTr("Receiver not plugged in")
+                                    : battery.state === Battery.Known ? (battery.charging ? qsTr("Charging") : qsTr("On battery"))
                                     : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
-                                    : qsTr("Connected · 2.4 GHz")
-                                font.family: Style.family
-                                font.pixelSize: 13
+                                    : battery.state === Battery.NoPermission ? qsTr("No access to the receiver")
+                                    : qsTr("Reading…")
                                 color: Style.secondary
+                                font.pixelSize: 13
                                 elide: Text.ElideRight
                             }
                         }
-                        Text {
+                        GlassText {
                             visible: win.present && audio.format !== ""
+                            Layout.alignment: Qt.AlignTop
                             text: audio.format
-                            font.family: Style.family
-                            font.pixelSize: 12
                             color: Style.tertiary
+                            font.pixelSize: 12
+                            font.features: { "tnum": 1 }
                         }
-                    }
-                    BatteryRing {
-                        level: battery.state === Battery.Known ? battery.level : -1
-                        charging: battery.charging
-                        placeholder: battery.state === Battery.Waiting ? "…" : "—"
                     }
                 }
 
@@ -150,7 +166,7 @@ ApplicationWindow {
                 Notice {
                     visible: audio.error === "" && !win.present
                     icon: "\u{F02CB}"
-                    tone: Style.tertiary
+                    tone: Style.secondary
                     text: qsTr("Plug in the ROG Delta S Wireless receiver. Settings below are kept and apply as soon as it is back.")
                 }
                 Notice {
@@ -170,14 +186,8 @@ ApplicationWindow {
 
                 // ---- output ---------------------------------------------------
                 Card {
-                    icon: audio.outputMuted ? "\u{F0581}" : "\u{F057E}"
                     title: qsTr("Sound")
                     dimmed: !win.present
-                    trailing: IconButton {
-                        icon: audio.outputMuted ? "\u{F0581}" : "\u{F057E}"
-                        active: audio.outputMuted
-                        onClicked: audio.toggleOutputMute()
-                    }
 
                     LevelSlider {
                         label: qsTr("Volume")
@@ -186,31 +196,33 @@ ApplicationWindow {
                         from: 0; to: 1; stepSize: 0.01; wheelStep: 0.05
                         onMoved: v => audio.setOutputVolume(v)
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            Layout.fillWidth: true
-                            text: audio.isDefault ? qsTr("Default sound and microphone device")
-                                                  : qsTr("Another device is the default")
-                            font.family: Style.family
-                            font.pixelSize: 12
-                            color: audio.isDefault ? Style.secondary : Style.yellow
-                            elide: Text.ElideRight
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Mute sound")
+                        Toggle {
+                            checked: audio.outputMuted
+                            onToggled: audio.toggleOutputMute()
                         }
+                    }
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Default device")
+                        subtitle: audio.isDefault ? qsTr("Sound and microphone go through this headset")
+                                                  : qsTr("Another device is the default")
+                        subtitleColor: audio.isDefault ? Style.secondary : Style.yellow
                         Rectangle {
                             visible: !audio.isDefault
-                            implicitWidth: makeDefault.implicitWidth + 20
-                            implicitHeight: 26
-                            radius: Math.min(8, theme.radius)
-                            color: theme.accent
-                            Text {
+                            implicitWidth: makeDefault.implicitWidth + 24
+                            implicitHeight: 30
+                            radius: height / 2
+                            color: Qt.rgba(1, 1, 1, 0.9)
+                            GlassText {
                                 id: makeDefault
                                 anchors.centerIn: parent
                                 text: qsTr("Make default")
-                                font.family: Style.family
-                                font.pixelSize: 12
+                                font.pixelSize: 13
                                 font.weight: Font.DemiBold
-                                color: theme.accentForeground
+                                color: "#111"
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -223,37 +235,38 @@ ApplicationWindow {
 
                 // ---- EQ ---------------------------------------------------------
                 Card {
-                    icon: "\u{F066A}"
                     title: qsTr("Equalizer")
-                    trailing: Toggle {
-                        checked: processing.eqEnabled
-                        onToggled: processing.eqEnabled = !processing.eqEnabled
-                    }
+                    footer: !processing.eqEnabled ? qsTr("EQ is off: the headset plays unprocessed.")
+                          : (processing.preset === "flat"
+                             ? qsTr("The headset's own sound, with your bass and treble.")
+                             : qsTr("Corrected to the Harman target from measurements of this headset (AutoEq). Pick the pads you use."))
+                            + (processing.preamp < 0 ? " " + qsTr("Headroom %1 so loud tracks never clip").arg(win.decibels(processing.preamp)) + "." : "")
 
-                    Segments {
-                        options: processing.presets
-                        current: processing.preset
+                    SettingRow {
+                        title: qsTr("Use EQ")
+                        Toggle {
+                            checked: processing.eqEnabled
+                            onToggled: processing.eqEnabled = !processing.eqEnabled
+                        }
+                    }
+                    Separator {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: 14
+                        spacing: 14
                         enabled: processing.eqEnabled
                         opacity: enabled ? 1 : 0.45
-                        onPicked: id => processing.preset = id
+                        Segments {
+                            options: processing.presets
+                            current: processing.preset
+                            onPicked: id => processing.preset = id
+                        }
+                        EqCurve {
+                            Layout.fillWidth: true
+                            points: processing.curve
+                        }
                     }
-                    EqCurve {
-                        Layout.fillWidth: true
-                        points: processing.curve
-                        opacity: processing.eqEnabled ? 1 : 0.4
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: processing.eqEnabled
-                              ? (processing.preset === "flat"
-                                 ? qsTr("The headset's own sound, with your bass and treble.")
-                                 : qsTr("Corrected to the Harman target from measurements of this headset (AutoEq). Pick the pads you use."))
-                              : qsTr("EQ is off: the headset plays unprocessed.")
-                        wrapMode: Text.WordWrap
-                        font.family: Style.family
-                        font.pixelSize: 12
-                        color: Style.tertiary
-                    }
+                    Separator {}
                     LevelSlider {
                         enabled: processing.eqEnabled
                         opacity: enabled ? 1 : 0.45
@@ -264,6 +277,7 @@ ApplicationWindow {
                         value: processing.bass
                         onMoved: v => processing.bass = v
                     }
+                    Separator {}
                     LevelSlider {
                         enabled: processing.eqEnabled
                         opacity: enabled ? 1 : 0.45
@@ -274,25 +288,15 @@ ApplicationWindow {
                         value: processing.treble
                         onMoved: v => processing.treble = v
                     }
-                    Text {
-                        visible: processing.eqEnabled && processing.preamp < 0
-                        text: qsTr("Headroom %1 so loud tracks never clip").arg(win.decibels(processing.preamp))
-                        font.family: Style.family
-                        font.pixelSize: 11
-                        color: Style.tertiary
-                    }
                 }
 
                 // ---- microphone -------------------------------------------------
                 Card {
-                    icon: audio.inputMuted ? "\u{F036D}" : "\u{F036C}"
                     title: qsTr("Microphone")
                     dimmed: !win.present
-                    trailing: IconButton {
-                        icon: audio.inputMuted ? "\u{F036D}" : "\u{F036C}"
-                        active: audio.inputMuted
-                        onClicked: audio.toggleInputMute()
-                    }
+                    footer: processing.noiseAvailable && processing.noiseEnabled
+                            ? qsTr("Higher closes the microphone between words more firmly. Lower it if quiet words get cut.")
+                            : ""
 
                     LevelSlider {
                         label: qsTr("Level")
@@ -303,52 +307,45 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.leftMargin: 18
+                        Layout.rightMargin: 16
+                        Layout.bottomMargin: 14
                         spacing: 6
                         LevelMeter {
                             Layout.fillWidth: true
                             level: audio.inputMuted ? 0 : audio.level
                         }
-                        Text {
+                        GlassText {
                             text: audio.inputMuted ? qsTr("Microphone is muted")
                                                    : qsTr("Speak to test: this is what others hear")
-                            font.family: Style.family
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             color: audio.inputMuted ? Style.red : Style.tertiary
                         }
                     }
-
-                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.cardBorder }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                text: qsTr("Noise suppression")
-                                font.family: Style.family
-                                font.pixelSize: 14
-                                color: Style.label
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: processing.noiseAvailable
-                                      ? qsTr("Removes keyboard, fan and room noise (RNNoise)")
-                                      : qsTr("Install noise-suppression-for-voice to enable")
-                                wrapMode: Text.WordWrap
-                                font.family: Style.family
-                                font.pixelSize: 12
-                                color: processing.noiseAvailable ? Style.tertiary : Style.yellow
-                            }
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Mute microphone")
+                        Toggle {
+                            checked: audio.inputMuted
+                            onToggled: audio.toggleInputMute()
                         }
+                    }
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Noise suppression")
+                        subtitle: processing.noiseAvailable
+                                  ? qsTr("Removes keyboard, fan and room noise (RNNoise)")
+                                  : qsTr("Install noise-suppression-for-voice to enable")
+                        subtitleColor: processing.noiseAvailable ? Style.secondary : Style.yellow
                         Toggle {
                             enabled: processing.noiseAvailable
                             checked: processing.noiseAvailable && processing.noiseEnabled
                             onToggled: processing.noiseEnabled = !processing.noiseEnabled
                         }
                     }
+                    Separator { visible: processing.noiseAvailable && processing.noiseEnabled }
                     LevelSlider {
+                        id: gate
                         visible: processing.noiseAvailable && processing.noiseEnabled
                         label: qsTr("Voice gate")
                         valueText: shown < 1 ? qsTr("Off") : win.percent(shown / 100)
@@ -356,15 +353,7 @@ ApplicationWindow {
                         value: processing.noiseStrength
                         onMoved: v => processing.noiseStrength = v
                     }
-                    Text {
-                        visible: processing.noiseAvailable && processing.noiseEnabled
-                        Layout.fillWidth: true
-                        text: qsTr("Higher closes the microphone between words more firmly. Lower it if quiet words get cut.")
-                        wrapMode: Text.WordWrap
-                        font.family: Style.family
-                        font.pixelSize: 11
-                        color: Style.tertiary
-                    }
+                    Separator {}
                     LevelSlider {
                         label: qsTr("Boost")
                         valueText: win.decibels(shown)
@@ -372,27 +361,10 @@ ApplicationWindow {
                         value: processing.micBoost
                         onMoved: v => processing.micBoost = v
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                text: qsTr("Hear yourself")
-                                font.family: Style.family
-                                font.pixelSize: 14
-                                color: Style.label
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: qsTr("Plays the microphone in the headset while this is on")
-                                wrapMode: Text.WordWrap
-                                font.family: Style.family
-                                font.pixelSize: 12
-                                color: Style.tertiary
-                            }
-                        }
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Hear yourself")
+                        subtitle: qsTr("Plays the microphone in the headset while this is on")
                         Toggle {
                             checked: audio.monitoring
                             onToggled: audio.monitoring = !audio.monitoring
@@ -400,12 +372,10 @@ ApplicationWindow {
                     }
                 }
 
-                Text {
+                GlassText {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 2
                     text: qsTr("Press ? for keyboard shortcuts")
-                    font.family: Style.family
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     color: Style.tertiary
                 }
             }
@@ -422,21 +392,20 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 48, 340)
                 implicitHeight: help.implicitHeight + 40
-                radius: Math.min(16, theme.radius)
-                color: "#18181b"
-                border.color: Style.cardBorder
+                radius: Style.panelRadius
+                color: "#1c1c22"
+                border.color: Style.panelRim
 
                 ColumnLayout {
                     id: help
                     anchors.fill: parent
                     anchors.margins: 20
                     spacing: 10
-                    Text {
+                    GlassText {
                         text: qsTr("Keyboard shortcuts")
-                        font.family: Style.display
-                        font.pixelSize: 16
+                        font.pixelSize: 20
                         font.weight: Font.DemiBold
-                        color: Style.label
+                        font.letterSpacing: -0.3
                     }
                     Repeater {
                         model: [
@@ -456,24 +425,21 @@ ApplicationWindow {
                             Rectangle {
                                 implicitWidth: Math.max(44, key.implicitWidth + 14)
                                 implicitHeight: 24
-                                radius: Math.min(6, theme.radius)
+                                radius: 8
                                 color: Style.fill
-                                Text {
+                                GlassText {
                                     id: key
                                     anchors.centerIn: parent
                                     text: modelData[0]
-                                    font.family: Style.family
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                     font.weight: Font.DemiBold
-                                    color: Style.label
                                 }
                             }
-                            Text {
+                            GlassText {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 8
                                 text: modelData[1]
-                                font.family: Style.family
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 color: Style.secondary
                             }
                         }

@@ -4,12 +4,15 @@
         <file alias="BatteryRing.qml">BatteryRing.qml</file>
         <file alias="Card.qml">Card.qml</file>
         <file alias="EqCurve.qml">EqCurve.qml</file>
-        <file alias="IconButton.qml">IconButton.qml</file>
+        <file alias="GlassText.qml">GlassText.qml</file>
         <file alias="LevelMeter.qml">LevelMeter.qml</file>
         <file alias="LevelSlider.qml">LevelSlider.qml</file>
         <file alias="Main.qml">Main.qml</file>
         <file alias="Notice.qml">Notice.qml</file>
+        <file alias="SectionLabel.qml">SectionLabel.qml</file>
         <file alias="Segments.qml">Segments.qml</file>
+        <file alias="Separator.qml">Separator.qml</file>
+        <file alias="SettingRow.qml">SettingRow.qml</file>
         <file alias="Style.qml">Style.qml</file>
         <file alias="Toggle.qml">Toggle.qml</file>
         <file alias="i18n/tr.json">i18n/tr.json</file>

@@ -36,7 +36,7 @@ Canvas {
         ctx.beginPath(); ctx.moveTo(0, zero); ctx.lineTo(width, zero); ctx.stroke()
 
         ctx.fillStyle = Qt.rgba(1, 1, 1, 0.32)
-        ctx.font = "10px '" + Style.family + "'"
+        ctx.font = "11px '" + Style.family + "'"
         for (const [f, label] of [[100, "100"], [1000, "1k"], [10000, "10k"]])
             ctx.fillText(label, xFor(f) + 4, height - 4)
 
@@ -51,7 +51,7 @@ Canvas {
         ctx.lineTo(width, zero)
         ctx.closePath()
         const fill = ctx.createLinearGradient(0, 0, 0, height)
-        fill.addColorStop(0, Qt.rgba(accent.r, accent.g, accent.b, 0.22))
+        fill.addColorStop(0, Qt.rgba(accent.r, accent.g, accent.b, 0.20))
         fill.addColorStop(0.5, Qt.rgba(accent.r, accent.g, accent.b, 0.05))
         fill.addColorStop(1, Qt.rgba(accent.r, accent.g, accent.b, 0.22))
         ctx.fillStyle = fill

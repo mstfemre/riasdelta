@@ -1,0 +1,3 @@
+{
+  "hidden": ["effect_(input|output)\\.delta_s_(eq|mic)"]
+}
