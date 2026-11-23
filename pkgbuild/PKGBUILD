@@ -1,5 +1,5 @@
 pkgname=riasdelta
-pkgver=0.2.3
+pkgver=0.2.4
 pkgrel=1
 pkgdesc='Battery, sound, EQ and microphone settings for the ASUS ROG Delta S Wireless'
 arch=('x86_64' 'aarch64')
