@@ -22,6 +22,7 @@ public:
         Waiting,       // asked, no answer yet
         HeadsetOff,    // the receiver answered that the headset is not connected
         Known,         // level is valid
+        Unresponsive,  // the receiver is there but does not take requests (hung firmware)
     };
     Q_ENUM(State)
 
@@ -45,6 +46,9 @@ public:
 
     // Pure parts, for tests.
     static QString findControlNode(const QString &sysClassHidraw);
+    // Name of the HID device behind a hidraw node ("0003:0B05:1A31.0004"); its
+    // sequence number changes whenever the receiver is enumerated again.
+    static QString hidDevice(const QString &sysClassHidraw, const QString &node);
     static QList<QByteArray> queries();
     static Reading parseReport(const QByteArray &report);
 
@@ -56,10 +60,10 @@ private:
     void setState(State state);
     void readReports();
 
-    QString m_sys, m_dev, m_device;
+    QString m_sys, m_dev, m_device, m_hungDevice;
     int m_fd = -1;
     std::unique_ptr<QSocketNotifier> m_notifier;
     State m_state = NoDongle;
     int m_level = -1;
-    QTimer m_poll, m_answerTimeout;
+    QTimer m_poll, m_answerTimeout, m_watch;
 };

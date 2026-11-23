@@ -7,6 +7,8 @@
   "Original": "Orijinal",
   "Receiver not plugged in": "Alıcı takılı değil",
   "Headset is off": "Kulaklık kapalı",
+  "Receiver not responding": "Alıcı yanıt vermiyor",
+  "The receiver stopped responding (its firmware is stuck). Unplug it, wait a few seconds and plug it back in; the app picks it up again by itself.": "Alıcı yanıt vermiyor (yazılımı takıldı). Çıkarın, birkaç saniye bekleyip yeniden takın; uygulama onu kendiliğinden yeniden bulur.",
   "Connected · 2.4 GHz": "Bağlı · 2.4 GHz",
   "Plug in the ROG Delta S Wireless receiver. Settings below are kept and apply as soon as it is back.": "ROG Delta S Wireless alıcısını tak. Aşağıdaki ayarlar saklanır, alıcı takılınca hemen uygulanır.",
   "Restarting the sound service…": "Ses servisi yeniden başlatılıyor…",

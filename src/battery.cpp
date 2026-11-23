@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 
 #include <cerrno>
 #include <fcntl.h>
@@ -24,6 +25,10 @@ Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QOb
         if (m_state == Waiting)
             setState(HeadsetOff);
     });
+    // While the receiver is missing or hung, look for it again now and then:
+    // only sysfs is read, so this costs nothing and never touches the device.
+    m_watch.setInterval(3 * 1000);
+    connect(&m_watch, &QTimer::timeout, this, &Battery::rescan);
     rescan();
 }
 
@@ -46,14 +51,27 @@ QString Battery::findControlNode(const QString &sysClassHidraw) {
     return {};
 }
 
+QString Battery::hidDevice(const QString &sysClassHidraw, const QString &node) {
+    return QFileInfo(QFileInfo(sysClassHidraw + "/" + node + "/device").canonicalFilePath()).fileName();
+}
+
 void Battery::rescan() {
     const QString node = findControlNode(m_sys);
     if (node.isEmpty()) {
         close();
         m_device.clear();
+        m_hungDevice.clear();
         setState(NoDongle);
+        m_watch.start();
         return;
     }
+    // A hung receiver makes every write block for the USB timeout (seconds,
+    // on the UI thread) and then fail, so it is left alone until it is
+    // enumerated again: unplugged and back, or reset.
+    if (m_state == Unresponsive && hidDevice(m_sys, node) == m_hungDevice)
+        return;
+    m_watch.stop();
+    m_hungDevice.clear();
     const QString path = m_dev + "/" + node;
     if (m_fd >= 0 && path == m_device) {
         // Same receiver: just ask again, so coming back to the window always
@@ -66,6 +84,7 @@ void Battery::rescan() {
     m_fd = ::open(QFile::encodeName(path).constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (m_fd < 0) {
         setState(errno == EACCES || errno == EPERM ? NoPermission : NoDongle);
+        m_watch.start();
         return;
     }
     m_notifier = std::make_unique<QSocketNotifier>(m_fd, QSocketNotifier::Read);
@@ -91,8 +110,21 @@ void Battery::query() {
         QByteArray report(ReportSize + 1, '\0');
         report.replace(1, payload.size(), payload);
         if (::write(m_fd, report.constData(), report.size()) < 0) {
-            // The receiver went away under us.
-            rescan();
+            // Never rescan from here: the node is usually still listed, so
+            // rescan would query again and recurse until the stack runs out.
+            const int error = errno;
+            close();
+            if (error == ENODEV) {
+                // Unplugged under us; the watch picks it up when it is back.
+                m_device.clear();
+                setState(NoDongle);
+            } else {
+                // Still there but not taking requests (ETIMEDOUT): its
+                // firmware is hung and only a replug brings it back.
+                m_hungDevice = hidDevice(m_sys, QFileInfo(m_device).fileName());
+                setState(Unresponsive);
+            }
+            m_watch.start();
             return;
         }
     }
@@ -106,8 +138,11 @@ void Battery::readReports() {
     for (;;) {
         const ssize_t n = ::read(m_fd, buffer, sizeof buffer);
         if (n < 0) {
-            if (errno != EAGAIN && errno != EWOULDBLOCK)
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                // Open it afresh; rescan finds out whether it is still there.
+                close();
                 rescan();
+            }
             return;
         }
         const Reading reading = parseReport(QByteArray(buffer, int(n)));
