@@ -1,11 +1,11 @@
 pkgname=riasdelta
-pkgver=0.2.6
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='Battery, sound, EQ and microphone settings for the ASUS ROG Delta S Wireless'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'libpulse' 'pipewire' 'wireplumber' 'alsa-utils'
-         'noise-suppression-for-voice' 'ttf-jetbrains-mono-nerd')
+         'noise-suppression-for-voice' 'swh-plugins' 'libnotify' 'ttf-jetbrains-mono-nerd')
 makedepends=('gcc' 'make')
 source=()
 sha256sums=()
@@ -21,6 +21,15 @@ package() {
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/riasdelta.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/riasdelta.svg"
   install -Dm644 "$startdir/riasdelta.desktop" "$pkgdir/usr/share/applications/riasdelta.desktop"
+  # Started hidden at login, so battery and connection alerts work with the
+  # window closed; launching the app shows that instance's window.
+  install -Dm644 "$startdir/riasdelta-autostart.desktop" "$pkgdir/etc/xdg/autostart/riasdelta.desktop"
+  # The EQ and microphone filters run as their own PipeWire client, started
+  # with PipeWire (the wants link enables it for every user).
+  install -Dm644 "$startdir/riasdelta-filters.conf" "$pkgdir/usr/share/pipewire/riasdelta-filters.conf"
+  install -Dm644 "$startdir/riasdelta-filters.service" "$pkgdir/usr/lib/systemd/user/riasdelta-filters.service"
+  install -dm755 "$pkgdir/usr/lib/systemd/user/pipewire.service.wants"
+  ln -s ../riasdelta-filters.service "$pkgdir/usr/lib/systemd/user/pipewire.service.wants/riasdelta-filters.service"
   install -Dm644 "$startdir/70-riasdelta.rules" "$pkgdir/usr/lib/udev/rules.d/70-riasdelta.rules"
   install -Dm644 "$startdir/95-riasdelta-levels.rules" "$pkgdir/usr/lib/udev/rules.d/95-riasdelta-levels.rules"
   # The EQ and microphone filters are PipeWire nodes of their own (WirePlumber

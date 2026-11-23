@@ -12,17 +12,32 @@
 
 namespace {
 
-// The dongle's node names. They carry the receiver's serial, which is the same
-// for every Delta S Wireless dongle seen so far; the smart-filter target needs
-// the exact name.
-const char *const SinkName = "alsa_output.usb-Generic_ROG_DELTA_S_WIRELESS_20121120222026-00.analog-stereo";
-const char *const SourceName = "alsa_input.usb-Generic_ROG_DELTA_S_WIRELESS_20121120222026-00.mono-fallback";
+// The smart filters find the receiver by its sound card's name and the node's
+// class. WirePlumber only matches exact values, and the node names carry the
+// receiver's serial, so matching on them would leave the EQ and the mic filter
+// out on any other receiver.
+QString targetFor(const QString &nodeName, const char *mediaClass) {
+    if (!nodeName.isEmpty())
+        return QString("node.name = \"%1\"").arg(nodeName);
+    return QString("api.alsa.card.name = \"ROG DELTA S WIRELESS\" media.class = \"%1\"").arg(mediaClass);
+}
 
 QString num(double v) {
     QString s = QString::number(v, 'f', 4);
     while (s.endsWith('0')) s.chop(1);
     if (s.endsWith('.')) s.chop(1);
     return s == "-0" ? "0" : s;
+}
+
+// swh-plugins' lookahead limiter (stereo-linked; here one per channel).
+const char *const LimiterFile = "fast_lookahead_limiter_1913.so";
+
+// PipeWire looks for LADSPA plugins in these directories, in this order.
+QString findLadspa(const QString &file) {
+    for (const char *dir : {"/usr/lib64/ladspa", "/usr/lib/ladspa", "/usr/local/lib/ladspa"})
+        if (QFileInfo::exists(QString(dir) + "/" + file))
+            return QString(dir) + "/" + file;
+    return "/usr/lib/ladspa/" + file;
 }
 
 const char *labelFor(char type) {
@@ -60,24 +75,33 @@ const Processing::Preset &Processing::presetById(const QString &id) {
 }
 
 Processing::Processing(const QString &configDirectory, const QString &settingsFile, bool live,
-                       const QString &rnnoisePlugin, QObject *parent)
+                       const QString &rnnoisePlugin, const QString &limiterPlugin, QObject *parent)
     : QObject(parent),
-      m_configDirectory(configDirectory.isEmpty() ? QDir::homePath() + "/.config/pipewire/pipewire.conf.d"
+      m_configDirectory(configDirectory.isEmpty() ? QDir::homePath() + "/.config/pipewire/riasdelta-filters.conf.d"
                                                   : configDirectory),
       m_settingsFile(settingsFile.isEmpty() ? QDir::homePath() + "/.config/riasdelta/settings.ini" : settingsFile),
-      m_rnnoisePath(rnnoisePlugin),
+      m_rnnoisePath(rnnoisePlugin.isEmpty() ? findLadspa("librnnoise_ladspa.so") : rnnoisePlugin),
+      m_limiterPath(limiterPlugin.isEmpty() ? findLadspa(LimiterFile) : limiterPlugin),
       m_live(live) {
-    // PipeWire looks for LADSPA plugins in these directories, in this order.
-    if (m_rnnoisePath.isEmpty()) {
-        m_rnnoisePath = "/usr/lib/ladspa/librnnoise_ladspa.so";
-        for (const char *dir : {"/usr/lib64/ladspa", "/usr/lib/ladspa", "/usr/local/lib/ladspa"})
-            if (QFileInfo::exists(QString(dir) + "/librnnoise_ladspa.so")) {
-                m_rnnoisePath = QString(dir) + "/librnnoise_ladspa.so";
-                break;
-            }
-    }
     m_rnnoise = QFileInfo::exists(m_rnnoisePath);
+    m_limiter = QFileInfo::exists(m_limiterPath);
     m_s = loadSettings(m_settingsFile);
+
+    // Up to 0.3.0 the filters lived inside the PipeWire daemon itself
+    // (pipewire.conf.d), so loading a changed graph meant restarting all of
+    // PipeWire, and apps such as Spotify lost their sound until restarted.
+    // They now run in their own process (riasdelta-filters.service); the old
+    // drop-ins go, and the daemon is restarted one last time to drop them.
+    if (configDirectory.isEmpty()) {
+        const QString old = QDir::homePath() + "/.config/pipewire/pipewire.conf.d/";
+        for (const char *name : {"20-delta-s-eq.conf", "21-delta-s-mic.conf"}) {
+            QFile file(old + name);
+            if (file.open(QIODevice::ReadOnly) && file.read(64).contains("Written by RiasDelta")) {
+                file.close();
+                file.remove();
+            }
+        }
+    }
 
     // Slider drags change values many times a second; the running filters get
     // the newest value every 40 ms, the disk only once the hand rests.
@@ -237,16 +261,23 @@ double Processing::responseDb(const QList<Band> &bands, double freq, double rate
     return total;
 }
 
-// Headroom: lower everything by the curve's highest boost, so no band can push
-// a full-scale track into clipping. Computed rather than fixed, so it stays
-// right when bass or treble are raised on top of a preset.
-double Processing::preampFor(const Settings &s) {
+// Headroom. Without a limiter everything is lowered by the curve's highest
+// boost, so no band can push a full-scale track into clipping. That boost is
+// mostly a bass shelf: AutoEq's plus the bass slider stack up to ~+12 dB below
+// 100 Hz, and lowering the whole range by that much left the headset quiet and
+// thin even at full volume (its own volume control only spans 0.5 dB). With
+// the limiter the preamp keeps LimiterAllowance less headroom, and the limiter
+// at the end catches the few bass peaks that still go over. Computed rather
+// than fixed, so it stays right when bass or treble are raised.
+double Processing::preampFor(const Settings &s, bool limiter) {
     if (!s.eqEnabled) return 0;
     const auto bands = activeBands(s);
     double peak = 0;
     for (int i = 0; i <= 400; ++i)
         peak = std::max(peak, responseDb(bands, 20 * std::pow(1000.0, i / 400.0)));
-    return -std::ceil(peak * 10) / 10;
+    if (limiter)
+        peak = std::max(0.0, peak - LimiterAllowance);
+    return peak == 0 ? 0 : -std::ceil(peak * 10) / 10;
 }
 
 QVariantList Processing::curve() const {
@@ -259,8 +290,8 @@ QVariantList Processing::curve() const {
 
 // ---- PipeWire ------------------------------------------------------------------
 
-QList<Processing::Param> Processing::eqParams(const Settings &s) {
-    QList<Param> params{{"pre:Mult", std::pow(10, preampFor(s) / 20)}};
+QList<Processing::Param> Processing::eqParams(const Settings &s, bool limiter) {
+    QList<Param> params{{"pre:Mult", std::pow(10, preampFor(s, limiter) / 20)}};
     const auto bands = activeBands(s);
     for (int i = 0; i < BandCount; ++i) {
         const QString n = QString("b%1:").arg(i + 1);
@@ -291,10 +322,10 @@ QString Processing::propsArgument(const QList<Param> &params) {
     return "{ params = [ " + parts.join(' ') + " ] }";
 }
 
-QString Processing::eqConfig(const Settings &s, const QString &sinkName) {
+QString Processing::eqConfig(const Settings &s, const QString &sinkName, bool limiter) {
     const auto bands = activeBands(s);
     QString nodes = QString("                    { type = builtin name = pre label = linear control = { \"Mult\" = %1 } }\n")
-                        .arg(num(std::pow(10, preampFor(s) / 20)));
+                        .arg(num(std::pow(10, preampFor(s, limiter) / 20)));
     QStringList chain{"pre"};
     for (int i = 0; i < BandCount + 2; ++i) {
         const QString name = i < BandCount ? QString("b%1").arg(i + 1) : i == BandCount ? "bass" : "treble";
@@ -306,10 +337,21 @@ QString Processing::eqConfig(const Settings &s, const QString &sinkName) {
     QString links;
     for (int i = 0; i + 1 < chain.size(); ++i)
         links += QString("                    { output = \"%1:Out\" input = \"%2:In\" }\n").arg(chain[i], chain[i + 1]);
+    QString output = "treble:Out";
+    if (limiter) {
+        // The graph runs once per channel, so each copy limits one channel
+        // through the plugin's first input; its second input gets silence.
+        // A slow release keeps the gain from following single bass cycles.
+        nodes += QString("                    { type = ladspa name = lim plugin = \"fast_lookahead_limiter_1913\" label = fastLookaheadLimiter\n"
+                         "                      control = { \"Input gain (dB)\" = 0 \"Limit (dB)\" = %1 \"Release time (s)\" = 0.25 } }\n")
+                     .arg(num(LimitDb));
+        links += "                    { output = \"treble:Out\" input = \"lim:Input 1\" }\n";
+        output = "lim:Output 1";
+    }
 
     return QString(R"(## Written by RiasDelta (riasdelta) — change the EQ in the app, not here.
 ## ROG Delta S Wireless headphone EQ: preamp, 10 AutoEq bands (Harman over-ear
-## target, ROG Delta S Core measurements by Filk), bass and treble.
+## target, ROG Delta S Core measurements by Filk), bass and treble%5.
 ## A smart filter: WirePlumber puts it in front of the headset only.
 context.modules = [
     { name = libpipewire-module-filter-chain
@@ -323,7 +365,7 @@ context.modules = [
                 links = [
 %2                ]
                 inputs  = [ "pre:In" ]
-                outputs = [ "treble:Out" ]
+                outputs = [ "%6" ]
             }
             audio.channels = 2
             audio.position = [ FL FR ]
@@ -332,7 +374,7 @@ context.modules = [
                 media.class = Audio/Sink
                 filter.smart = true
                 filter.smart.name = "riasdelta-eq"
-                filter.smart.target = { node.name = "%4" }
+                filter.smart.target = { %4 }
             }
             playback.props = {
                 node.name    = "effect_output.delta_s_eq"
@@ -342,7 +384,8 @@ context.modules = [
         }
     }
 ]
-)").arg(nodes, links, EqNode, sinkName.isEmpty() ? SinkName : sinkName);
+)").arg(nodes, links, EqNode, targetFor(sinkName, "Audio/Sink"),
+         limiter ? ", limiter" : "", output);
 }
 
 QString Processing::micConfig(const Settings &s, bool rnnoise, const QString &sourceName) {
@@ -400,13 +443,13 @@ context.modules = [
                 media.class = Audio/Source
                 filter.smart = true
                 filter.smart.name = "riasdelta-mic"
-                filter.smart.target = { node.name = "%5" }
+                filter.smart.target = { %5 }
             }
         }
     }
 ]
 )").arg(rnnoise ? "" : " (not installed: noise-suppression-for-voice)", nodes, links, MicNode,
-        sourceName.isEmpty() ? SourceName : sourceName);
+        targetFor(sourceName, "Audio/Source"));
 }
 
 bool Processing::writeIfDifferent(const QString &path, const QString &content) {
@@ -424,7 +467,7 @@ bool Processing::writeIfDifferent(const QString &path, const QString &content) {
 }
 
 void Processing::writeConfigs() {
-    writeIfDifferent(m_configDirectory + "/20-delta-s-eq.conf", eqConfig(m_s, {}));
+    writeIfDifferent(m_configDirectory + "/20-delta-s-eq.conf", eqConfig(m_s, {}, m_limiter));
     writeIfDifferent(m_configDirectory + "/21-delta-s-mic.conf", micConfig(m_s, m_rnnoise, {}));
 }
 
@@ -444,30 +487,53 @@ void Processing::probeNode(const char *node, std::function<void(const QByteArray
 }
 
 void Processing::sync() {
-    // RNNoise may have been installed while the app was open.
-    const bool rnnoise = QFileInfo::exists(m_rnnoisePath);
-    if (rnnoise != m_rnnoise) {
+    // RNNoise or the limiter may have been installed while the app was open.
+    const bool rnnoise = QFileInfo::exists(m_rnnoisePath), limiter = QFileInfo::exists(m_limiterPath);
+    if (rnnoise != m_rnnoise || limiter != m_limiter) {
         m_rnnoise = rnnoise;
+        m_limiter = limiter;
         writeConfigs();
         emit loadedChanged();
+        emit changed();
     }
     if (m_live && !m_restarting)
         checkLoaded();
 }
 
 // A filter counts as loaded when the running one has the controls this
-// version writes; an old or missing graph means PipeWire must restart once.
+// version writes. An old or missing graph only needs the filter process
+// restarted, which the app does by itself; filters still loaded in the
+// PipeWire daemon by 0.3.0 and older (two of each node) need PipeWire
+// restarted once, which is left to the user since it cuts every app's sound.
 void Processing::checkLoaded() {
+    auto *list = new QProcess(this);
+    connect(list, &QProcess::finished, this, [this, list] {
+        const QByteArray out = list->readAllStandardOutput();
+        list->deleteLater();
+        m_legacyLoaded = out.count(QByteArray("node.name = \"") + EqNode + "\"") > 1
+                         || out.count(QByteArray("node.name = \"") + MicNode + "\"") > 1;
+        probeFilters();
+    });
+    list->start("pw-cli", {"ls", "Node"});
+}
+
+void Processing::probeFilters() {
     probeNode(EqNode, [this](const QByteArray &out) {
-        m_eqLoaded = out.contains("\"b1:Gain\"") && out.contains("\"treble:Gain\"") && out.contains("\"pre:Mult\"");
+        m_eqLoaded = out.contains("\"b1:Gain\"") && out.contains("\"treble:Gain\"") && out.contains("\"pre:Mult\"")
+                     && out.contains("\"lim:Limit (dB)\"") == m_limiter;
         probeNode(MicNode, [this](const QByteArray &out) {
             const bool hasRn = out.contains("\"rn:VAD Threshold (%)\"");
             m_micLoaded = out.contains("\"mix:Gain 1\"") && hasRn == m_rnnoise;
-            const bool needs = !(m_eqLoaded && m_micLoaded);
-            if (needs != m_needsRestart) {
-                m_needsRestart = needs;
-            }
+            const bool stale = !(m_eqLoaded && m_micLoaded);
+            m_needsRestart = m_legacyLoaded;
             emit loadedChanged();
+            // A new graph (app update, a plugin installed) loads at once;
+            // tries are limited so a broken graph can't restart it forever.
+            if (stale && !m_legacyLoaded && !m_restarting && m_autoTries < 3) {
+                ++m_autoTries;
+                restartFilters();
+                return;
+            }
             m_eqDirty = m_micDirty = true;
             pushLive();
         });
@@ -477,7 +543,7 @@ void Processing::checkLoaded() {
 void Processing::pushLive() {
     if (!m_live) return;
     if (m_eqDirty && m_eqLoaded)
-        runQuiet("pw-cli", {"s", EqNode, "Props", propsArgument(eqParams(m_s))});
+        runQuiet("pw-cli", {"s", EqNode, "Props", propsArgument(eqParams(m_s, m_limiter))});
     if (m_micDirty && m_micLoaded)
         runQuiet("pw-cli", {"s", MicNode, "Props", propsArgument(micParams(m_s, m_rnnoise))});
     m_eqDirty = m_micDirty = false;
@@ -489,6 +555,18 @@ void Processing::restartAudio() {
     writeConfigs();
     m_restarting = true;
     emit loadedChanged();
+    // The filter service is bound to PipeWire and comes back with it.
     runQuiet("systemctl", {"--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"});
+    m_restartTimer.start();
+}
+
+void Processing::restartFilters() {
+    if (!m_live || m_restarting) return;
+    writeConfigs();
+    m_restarting = true;
+    emit loadedChanged();
+    // Only the filter process: streams fall back to the plain headset for a
+    // moment and every app keeps its connection.
+    runQuiet("systemctl", {"--user", "restart", FilterService});
     m_restartTimer.start();
 }

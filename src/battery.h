@@ -14,6 +14,8 @@ class Battery : public QObject {
     Q_PROPERTY(State state READ state NOTIFY changed)
     Q_PROPERTY(int level READ level NOTIFY changed)
     Q_PROPERTY(QString device READ device NOTIFY changed)
+    // Ask every 2 s while there is no level (window open) instead of every 5 s.
+    Q_PROPERTY(bool eager READ eager WRITE setEager NOTIFY eagerChanged)
 
 public:
     enum State {
@@ -39,6 +41,8 @@ public:
     State state() const { return m_state; }
     int level() const { return m_level; }
     QString device() const { return m_device; }
+    bool eager() const { return m_eager; }
+    void setEager(bool on);
 
     // Look for the receiver again (it was plugged in, or permissions changed).
     Q_INVOKABLE void rescan();
@@ -54,10 +58,12 @@ public:
 
 signals:
     void changed();
+    void eagerChanged();
 
 private:
     void close();
     void setState(State state);
+    void updatePollRate();
     void readReports();
 
     QString m_sys, m_dev, m_device, m_hungDevice;
@@ -65,5 +71,6 @@ private:
     std::unique_ptr<QSocketNotifier> m_notifier;
     State m_state = NoDongle;
     int m_level = -1;
+    bool m_eager = true;
     QTimer m_poll, m_answerTimeout, m_watch;
 };

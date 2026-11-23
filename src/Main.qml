@@ -10,7 +10,9 @@ ApplicationWindow {
     height: 900
     minimumWidth: 380
     minimumHeight: 560
-    visible: true
+    // Autostarted with --hide: it waits in the background (battery alerts)
+    // until the app is launched again. Closing the window only hides it.
+    visible: !startHidden
     title: "RiasDelta"
     color: "transparent"
 
@@ -31,12 +33,17 @@ ApplicationWindow {
     // back: the receiver replugged, a package installed, PipeWire restarted.
     onActiveChanged: if (active) { audio.refresh(); battery.rescan(); processing.sync() }
 
+    // Hidden: nobody hears themselves by accident, and the battery is asked
+    // less often.
+    onVisibleChanged: if (!visible) audio.monitoring = false
+    Binding { target: battery; property: "eager"; value: win.visible }
+
     // The meter records from the microphone only while someone can see it.
     Binding { target: audio; property: "metering"; value: win.active && win.visible && win.present }
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: win.close() }
     Shortcut { sequence: "Ctrl+Space"; context: Qt.ApplicationShortcut; onActivated: audio.toggleOutputMute() }
     Shortcut { sequence: "Ctrl+M"; context: Qt.ApplicationShortcut; onActivated: audio.toggleInputMute() }
     Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; onActivated: audio.setOutputVolume(Math.min(1, audio.outputVolume + 0.05)) }
@@ -174,6 +181,15 @@ ApplicationWindow {
                             font.features: { "tnum": 1 }
                         }
                     }
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Notifications")
+                        subtitle: qsTr("Low battery (20, 10, 5%), connected, disconnected")
+                        Toggle {
+                            checked: alerts.notifications
+                            onToggled: alerts.notifications = !alerts.notifications
+                        }
+                    }
                 }
 
                 // ---- things that need the user ------------------------------
@@ -193,7 +209,7 @@ ApplicationWindow {
                     icon: "\u{F0450}"
                     busy: processing.restarting
                     text: processing.restarting ? qsTr("Restarting the sound service…")
-                        : qsTr("The EQ and microphone filters were updated. Restart the sound service once to load them; sound drops for a second.")
+                        : qsTr("The EQ and microphone filters moved to their own service. Restart the sound service once to finish; sound drops for a second, and apps such as Spotify may need to be reopened.")
                     action: qsTr("Restart")
                     onTriggered: processing.restartAudio()
                 }
@@ -255,6 +271,15 @@ ApplicationWindow {
                             }
                         }
                     }
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Computer while headset is off")
+                        subtitle: qsTr("Sound and microphone move to the computer when the headset turns off, and come back when it is on")
+                        Toggle {
+                            checked: alerts.speakerFallback
+                            onToggled: alerts.speakerFallback = !alerts.speakerFallback
+                        }
+                    }
                 }
 
                 // ---- EQ ---------------------------------------------------------
@@ -264,7 +289,12 @@ ApplicationWindow {
                           : (processing.preset === "flat"
                              ? qsTr("The headset's own sound, with your bass and treble.")
                              : qsTr("Corrected to the Harman target from measurements of this headset (AutoEq). Pick the pads you use."))
-                            + (processing.preamp < 0 ? " " + qsTr("Headroom %1 so loud tracks never clip").arg(win.decibels(processing.preamp)) + "." : "")
+                            + (!processing.eqEnabled ? ""
+                               : processing.limiterAvailable
+                                 ? " " + (processing.preamp < 0 ? qsTr("Headroom %1, and a limiter catches the loudest peaks").arg(win.decibels(processing.preamp))
+                                                                : qsTr("A limiter catches the loudest peaks")) + "."
+                                 : (processing.preamp < 0 ? " " + qsTr("Headroom %1 so loud tracks never clip").arg(win.decibels(processing.preamp)) + "." : "")
+                                   + " " + qsTr("Install swh-plugins for a louder EQ."))
 
                     SettingRow {
                         title: qsTr("Use EQ")
@@ -441,7 +471,7 @@ ApplicationWindow {
                             ["N", qsTr("Noise suppression on or off")],
                             ["L", qsTr("Hear yourself")],
                             ["?", qsTr("This help")],
-                            ["Q", qsTr("Quit")],
+                            ["Q", qsTr("Close window")],
                         ]
                         delegate: RowLayout {
                             required property var modelData

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RiasDelta
+Comment=Headset battery and connection alerts in the background
+Comment[tr]=Arka planda kulaklık pil ve bağlantı bildirimleri
+Exec=riasdelta --hide
+Icon=riasdelta
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

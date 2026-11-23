@@ -10,14 +10,20 @@
 
 namespace {
 constexpr int ReportSize = 64;
+constexpr int SlowPoll = 30 * 1000;
+constexpr int FastPoll = 2 * 1000;
+constexpr int BackgroundPoll = 5 * 1000;
 }
 
 Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QObject *parent)
     : QObject(parent), m_sys(sysClassHidraw), m_dev(devDirectory) {
-    // The receiver answers from what the headset last told it, so asking is
-    // cheap; every 30 s keeps the shown level current without busying the
-    // radio link. Coming back to the window asks at once (rescan).
-    m_poll.setInterval(30 * 1000);
+    // The receiver answers from what the headset last told it (in a couple of
+    // ms, without using the radio link), so asking is cheap. Every 30 s keeps a
+    // known level current; while there is no level yet (headset off, or on
+    // but not reported yet) it asks every 2 s with the window open and every
+    // 5 s in the background, because nothing arrives unasked when the headset
+    // connects. Coming back to the window asks at once.
+    m_poll.setInterval(SlowPoll);
     connect(&m_poll, &QTimer::timeout, this, &Battery::query);
     m_answerTimeout.setSingleShot(true);
     m_answerTimeout.setInterval(1500);
@@ -128,7 +134,9 @@ void Battery::query() {
             return;
         }
     }
-    if (m_state != Known)
+    // An off headset stays shown as off while it is asked again; only the
+    // answer moves it on.
+    if (m_state != Known && m_state != HeadsetOff)
         setState(Waiting);
     m_answerTimeout.start();
 }
@@ -157,6 +165,7 @@ void Battery::readReports() {
         m_level = reading.level;
         if (moved || m_state != Known) {
             m_state = Known;
+            updatePollRate();
             emit changed();
         }
     }
@@ -168,7 +177,25 @@ void Battery::setState(State state) {
     m_state = state;
     if (state != Known)
         m_level = -1;
+    updatePollRate();
     emit changed();
+}
+
+void Battery::setEager(bool on) {
+    if (on == m_eager) return;
+    m_eager = on;
+    updatePollRate();
+    emit eagerChanged();
+}
+
+void Battery::updatePollRate() {
+    const int interval = m_state == Known ? SlowPoll : m_eager ? FastPoll : BackgroundPoll;
+    if (m_poll.interval() == interval)
+        return;
+    m_poll.setInterval(interval);
+    // Restart only a running timer (an open receiver); a closed one stays off.
+    if (m_poll.isActive())
+        m_poll.start();
 }
 
 // ---- protocol ----------------------------------------------------------------

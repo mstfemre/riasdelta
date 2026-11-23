@@ -1,0 +1,22 @@
+[Unit]
+Description=RiasDelta EQ and microphone filters for the ROG Delta S Wireless
+# Its own PipeWire client, like PipeWire's filter-chain.service, so a changed
+# filter graph loads by restarting only this, not the sound server every app
+# is connected to. Started and stopped together with PipeWire.
+After=pipewire.service pipewire-session-manager.service
+BindsTo=pipewire.service
+# Written by the app on its first start.
+ConditionPathExistsGlob=%h/.config/pipewire/riasdelta-filters.conf.d/*.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pipewire -c riasdelta-filters.conf
+Restart=on-failure
+Slice=session.slice
+LockPersonality=yes
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=pipewire.service
