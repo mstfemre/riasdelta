@@ -202,6 +202,23 @@ private slots:
         QCOMPARE(battery.level(), -1);
     }
 
+    void hungReceiverDoesNotRecurse()
+    {
+        // A write that fails while the node is still listed (a hung receiver
+        // answers ETIMEDOUT) used to rescan -> query -> rescan until the stack
+        // overflowed. /dev/full stands in: every write to it fails.
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("hidraw4/device");
+        write(dir.path() + "/hidraw4/device/uevent", "HID_ID=0003:00000B05:00001A31\n");
+        write(dir.path() + "/hidraw4/device/report_descriptor", QByteArray("\x06\x00\xff\x09\x01", 5));
+        QTemporaryDir dev;
+        QVERIFY(QFile::link("/dev/full", dev.path() + "/hidraw4"));
+        Battery battery(dir.path(), dev.path());
+        QCOMPARE(battery.state(), Battery::Unresponsive);
+        battery.rescan();  // same receiver, still hung: left alone
+        QCOMPARE(battery.state(), Battery::Unresponsive);
+    }
+
     // ---- theme and language ----------------------------------------------------
 
     void themeFallsBack()

@@ -110,12 +110,13 @@ ApplicationWindow {
                             implicitWidth: 8
                             implicitHeight: 8
                             radius: 4
-                            color: !win.present ? Style.red
+                            color: !win.present || battery.state === Battery.Unresponsive ? Style.red
                                  : battery.state === Battery.HeadsetOff ? Style.yellow : Style.green
                         }
                         GlassText {
                             Layout.fillWidth: true
                             text: !win.present ? qsTr("Receiver not plugged in")
+                                : battery.state === Battery.Unresponsive ? qsTr("Receiver not responding")
                                 : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
                                 : qsTr("Connected · 2.4 GHz")
                             color: Style.secondary
@@ -157,6 +158,7 @@ ApplicationWindow {
                                     : battery.state === Battery.Known ? qsTr("Battery level")
                                     : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
                                     : battery.state === Battery.NoPermission ? qsTr("No access to the receiver")
+                                    : battery.state === Battery.Unresponsive ? qsTr("Receiver not responding")
                                     : qsTr("Reading…")
                                 color: Style.secondary
                                 font.pixelSize: 13
@@ -194,6 +196,11 @@ ApplicationWindow {
                         : qsTr("The EQ and microphone filters were updated. Restart the sound service once to load them; sound drops for a second.")
                     action: qsTr("Restart")
                     onTriggered: processing.restartAudio()
+                }
+                Notice {
+                    visible: win.present && battery.state === Battery.Unresponsive
+                    tone: Style.red
+                    text: qsTr("The receiver stopped responding (its firmware is stuck). Unplug it, wait a few seconds and plug it back in; the app picks it up again by itself.")
                 }
                 Notice {
                     visible: win.present && battery.state === Battery.NoPermission
