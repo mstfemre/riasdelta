@@ -58,9 +58,9 @@ The first time the app runs it writes
 
 | Key     | Action                       |
 |---------|------------------------------|
-| Space   | Mute sound                   |
+| Ctrl+Space | Mute sound                |
 | ↑ ↓     | Volume                       |
-| M       | Mute microphone              |
+| Ctrl+M  | Mute microphone              |
 | E       | EQ on or off                 |
 | 1 2 3   | EQ presets                   |
 | N       | Noise suppression on or off  |
