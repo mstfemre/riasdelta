@@ -5,6 +5,7 @@
 #include <QFileInfo>
 
 #include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -12,7 +13,8 @@ namespace {
 constexpr int ReportSize = 64;
 constexpr int SlowPoll = 30 * 1000;
 constexpr int FastPoll = 2 * 1000;
-constexpr int BackgroundPoll = 5 * 1000;
+constexpr int BackgroundPoll = 3 * 1000;
+constexpr int ConfirmDelay = 600;
 }
 
 Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QObject *parent)
@@ -21,7 +23,7 @@ Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QOb
     // ms, without using the radio link), so asking is cheap. Every 30 s keeps a
     // known level current; while there is no level yet (headset off, or on
     // but not reported yet) it asks every 2 s with the window open and every
-    // 5 s in the background, because nothing arrives unasked when the headset
+    // 3 s in the background, because nothing arrives unasked when the headset
     // connects. Coming back to the window asks at once.
     m_poll.setInterval(SlowPoll);
     connect(&m_poll, &QTimer::timeout, this, &Battery::query);
@@ -31,6 +33,10 @@ Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QOb
         if (m_state == Waiting)
             setState(HeadsetOff);
     });
+    // An answer that needs confirming is asked again soon.
+    m_confirm.setSingleShot(true);
+    m_confirm.setInterval(ConfirmDelay);
+    connect(&m_confirm, &QTimer::timeout, this, &Battery::query);
     // While the receiver is missing or hung, look for it again now and then:
     // only sysfs is read, so this costs nothing and never touches the device.
     m_watch.setInterval(3 * 1000);
@@ -102,6 +108,8 @@ void Battery::rescan() {
 void Battery::close() {
     m_poll.stop();
     m_answerTimeout.stop();
+    m_confirm.stop();
+    m_judge = {};
     m_notifier.reset();
     if (m_fd >= 0)
         ::close(m_fd);
@@ -157,6 +165,10 @@ void Battery::readReports() {
         if (!reading.valid)
             continue;
         m_answerTimeout.stop();
+        if (m_judge.judge(m_state, m_level, reading) == Judge::AskAgain) {
+            m_confirm.start();
+            continue;
+        }
         if (reading.headsetOff) {
             setState(HeadsetOff);
             continue;
@@ -169,6 +181,28 @@ void Battery::readReports() {
             emit changed();
         }
     }
+}
+
+Battery::Judge::Verdict Battery::Judge::judge(State current, int knownLevel, const Reading &reading) {
+    if (reading.headsetOff) {
+        pendingDrop = -1;
+        if (current == Known && ++offStreak < OffConfirmations)
+            return AskAgain;
+        offStreak = 0;
+        return Accept;
+    }
+    offStreak = 0;
+    if (current == Known && knownLevel >= 0 && reading.level < knownLevel - SuspiciousDrop) {
+        // Believed when the next answer says (about) the same.
+        if (pendingDrop >= 0 && std::abs(reading.level - pendingDrop) <= 2) {
+            pendingDrop = -1;
+            return Accept;
+        }
+        pendingDrop = reading.level;
+        return AskAgain;
+    }
+    pendingDrop = -1;
+    return Accept;
 }
 
 void Battery::setState(State state) {
@@ -211,6 +245,7 @@ void Battery::updatePollRate() {
 // unanswered, no other 12 xx is answered but 12 00 (firmware), and nothing
 // arrives unasked. The level is not even updated while charging (it kept
 // falling on the cable), so charging can't be inferred from it either.
+// 0 is taken as "no level" too: see parseReport.
 
 QList<QByteArray> Battery::queries() {
     return {QByteArray("\x12\x07", 2)};
@@ -227,7 +262,9 @@ Battery::Reading Battery::parseReport(const QByteArray &report) {
         return reading;
     reading.valid = true;
     const int level = quint8(report[5]);
-    if (level > 100)
+    // A running headset never reports 0 %: it switches itself off first. 0
+    // is what a headset that is going away or not yet reporting says.
+    if (level == 0 || level > 100)
         reading.headsetOff = true;
     else
         reading.level = level;

@@ -17,6 +17,13 @@ ColumnLayout {
     property bool bipolar: false
     property real wheelStep: (to - from) / 20
     readonly property bool pressed: area.pressed
+    // The page scrolls under the wheel; a slider takes it only right after
+    // it was used (clicked or dragged) or with Ctrl held, so scrolling past a
+    // slider no longer changes the volume or the EQ.
+    property double armedUntil: 0
+    property real wheelAccum: 0
+    property real wheelTarget: 0
+    property double wheelAt: 0
     readonly property real shown: pressed ? dragValue : value
     property real dragValue: 0
     signal moved(real value)
@@ -27,6 +34,7 @@ ColumnLayout {
     Layout.topMargin: 12
     Layout.bottomMargin: 10
     spacing: 6
+    opacity: enabled ? 1 : 0.45
 
     function snap(v) {
         v = Math.max(from, Math.min(to, v))
@@ -104,12 +112,35 @@ ColumnLayout {
                 root.dragValue = root.snap(root.from + Math.max(0, Math.min(1, (mx - 11) / (width - 22))) * (root.to - root.from))
                 root.moved(root.dragValue)
             }
-            onPressed: mouse => update(mouse.x)
+            onPressed: mouse => { root.armedUntil = Date.now() + 4000; update(mouse.x) }
+            onReleased: root.armedUntil = Date.now() + 4000
             onPositionChanged: mouse => { if (pressed) update(mouse.x) }
             onDoubleClicked: if (root.bipolar) root.moved(0)
             onWheel: wheel => {
-                const step = wheel.angleDelta.y > 0 ? root.wheelStep : -root.wheelStep
-                root.moved(root.snap(root.value + step))
+                const now = Date.now()
+                if (wheel.angleDelta.y === 0 || (now > root.armedUntil && !(wheel.modifiers & Qt.ControlModifier))) {
+                    wheel.accepted = false
+                    return
+                }
+                root.armedUntil = now + 4000
+                // Touchpads send many small deltas: one step per notch (120).
+                root.wheelAccum += wheel.angleDelta.y
+                const notches = Math.trunc(root.wheelAccum / 120)
+                if (notches === 0)
+                    return
+                root.wheelAccum -= notches * 120
+                // Fast turns build on the last value sent, not on the one
+                // PipeWire has not confirmed yet.
+                const base = now - root.wheelAt < 500 ? root.wheelTarget : root.value
+                let next = base + notches * root.wheelStep
+                // Above the slider's end (volume set over 100% elsewhere):
+                // going up does nothing, and never pulls it down to 100%.
+                if (notches > 0 && base >= root.to)
+                    return
+                next = root.snap(next)
+                root.wheelTarget = next
+                root.wheelAt = now
+                root.moved(next)
             }
         }
     }

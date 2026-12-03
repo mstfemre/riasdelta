@@ -1,17 +1,24 @@
 pkgname=riasdelta
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc='Battery, sound, EQ and microphone settings for the ASUS ROG Delta S Wireless'
 arch=('x86_64' 'aarch64')
 license=('MIT')
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'libpulse' 'pipewire' 'wireplumber' 'alsa-utils'
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'libpulse' 'pipewire' 'pipewire-pulse' 'qt6-svg' 'wireplumber' 'alsa-utils'
          'noise-suppression-for-voice' 'swh-plugins' 'libnotify' 'ttf-jetbrains-mono-nerd')
 makedepends=('gcc' 'make')
 source=()
 sha256sums=()
 
+# Same number as VERSION in riasdelta.pro.
+pkgver() {
+  sed -n 's/^VERSION = //p' "$startdir/../riasdelta.pro"
+}
+
 build() {
   cd "$startdir/.."
+  # Start clean so APP_VERSION is not left over from an earlier build.
+  rm -rf build
   ./bin/build
 }
 
