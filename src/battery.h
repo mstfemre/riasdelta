@@ -34,6 +34,22 @@ public:
         int level = -1;
     };
 
+    // Whether an answer can be believed, without timers, so tests can drive
+    // it. A headset that is on now and then gets a "no level" or an odd low
+    // level back for a moment (radio hiccup, the headset busy); taken at face
+    // value that announced "disconnected" or "battery almost empty" while it
+    // was on. So, while the level is known, "off" has to be answered
+    // OffConfirmations times in a row, and a sudden drop twice, before they
+    // count; the app asks again quickly in between.
+    struct Judge {
+        enum Verdict { Accept, AskAgain };
+        static constexpr int OffConfirmations = 3;
+        static constexpr int SuspiciousDrop = 10;  // percent at once
+        int offStreak = 0;
+        int pendingDrop = -1;
+        Verdict judge(State current, int knownLevel, const Reading &reading);
+    };
+
     explicit Battery(const QString &sysClassHidraw = "/sys/class/hidraw", const QString &devDirectory = "/dev",
                      QObject *parent = nullptr);
     ~Battery() override;
@@ -72,5 +88,6 @@ private:
     State m_state = NoDongle;
     int m_level = -1;
     bool m_eager = true;
-    QTimer m_poll, m_answerTimeout, m_watch;
+    Judge m_judge;
+    QTimer m_poll, m_answerTimeout, m_watch, m_confirm;
 };

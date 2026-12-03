@@ -11,6 +11,8 @@
 // keeps nothing running while the window is closed.
 class Audio : public QObject {
     Q_OBJECT
+    // False until pactl has answered once: "not plugged in" is not known before.
+    Q_PROPERTY(bool ready READ ready NOTIFY stateChanged)
     Q_PROPERTY(bool present READ present NOTIFY stateChanged)
     Q_PROPERTY(QString sinkName READ sinkName NOTIFY stateChanged)
     Q_PROPERTY(QString sourceName READ sourceName NOTIFY stateChanged)
@@ -43,6 +45,7 @@ public:
     explicit Audio(QObject *parent = nullptr);
     ~Audio() override;
 
+    bool ready() const { return m_refreshed; }
     bool present() const { return m_sink.found; }
     QString sinkName() const { return m_sink.name; }
     QString sourceName() const { return m_source.name; }

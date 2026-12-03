@@ -38,7 +38,6 @@ ColumnLayout {
             width: parent.width
             spacing: 0
             opacity: card.dimmed ? 0.45 : 1
-            enabled: !card.dimmed
             Behavior on opacity { NumberAnimation { duration: 160 } }
         }
     }

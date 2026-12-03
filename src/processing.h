@@ -48,7 +48,7 @@ public:
     };
     struct Settings {
         bool eqEnabled = true;
-        QString preset = "harman-leather";
+        QString preset = "balanced";
         double bass = 0, treble = 0;
         bool noiseEnabled = true;
         double noiseStrength = 50;  // RNNoise voice-activity threshold, %

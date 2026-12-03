@@ -42,8 +42,6 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     });
     m_roundingPoll.setInterval(1000);
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
-    if (!m_hyprctl.isEmpty())
-        m_roundingPoll.start();
     reload();
 }
 
@@ -52,6 +50,19 @@ Theme::~Theme() {
         m_roundingProcess.kill();
         m_roundingProcess.waitForFinished(1000);
     }
+}
+
+void Theme::setPolling(bool on) {
+    if (on == m_polling)
+        return;
+    m_polling = on;
+    if (on && !m_hyprctl.isEmpty()) {
+        refreshRounding();
+        m_roundingPoll.start();
+    } else {
+        m_roundingPoll.stop();
+    }
+    emit pollingChanged();
 }
 
 void Theme::refreshRounding() {

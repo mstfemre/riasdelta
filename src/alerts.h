@@ -35,9 +35,12 @@ public:
         QList<Event> update(Battery::State state, int level, int *low = nullptr);
     };
     static constexpr int Thresholds[] = {20, 10, 5};
-    static constexpr int DisconnectDelay = 4000;  // ms an "off" must last
+    // ms an "off" must last: longer than two background polls, so a headset
+    // that comes straight back is seen before anything is announced.
+    static constexpr int DisconnectDelay = 8000;
 
-    Alerts(Battery *battery, Audio *audio, const QString &settingsFile = {}, QObject *parent = nullptr);
+    Alerts(Battery *battery, Audio *audio, const QString &settingsFile = {}, bool live = true,
+           QObject *parent = nullptr);
 
     bool notifications() const { return m_notifications; }
     void setNotifications(bool on);
@@ -56,6 +59,7 @@ private:
     Battery *m_battery;
     Audio *m_audio;
     QString m_settingsFile;
+    bool m_live;  // false: no notifications, no sound moves, no settings writes (screenshots)
     bool m_notifications = true, m_speakerFallback = false;
     Tracker m_tracker;
     QTimer m_offDelay;

@@ -7,14 +7,16 @@ on Linux (Omarchy / Hyprland), in one small window.
 
 - **Battery** ring, read from the 2.4 GHz receiver.
 - **In the background** (started hidden at login; launching the app shows its
-  window, closing it hides it, `riasdelta --quit` ends it): notifications for
+  window, closing it hides it, *Quit* in the app or `riasdelta --quit` ends
+  it, *Start at login* turns the autostart off): notifications for
   low battery (20, 10, 5%), headset connected/disconnected and a stuck
   receiver, and optionally moving sound and microphone to the computer while
   the headset is off.
 - **Sound**: volume, mute, and making the headset the default device.
-- **Equalizer**: AutoEq correction to the Harman target from measurements of
-  this headset (leather or fabric pads), plus bass and treble, with a live
-  frequency-response curve. A lookahead limiter (swh-plugins) at the end
+- **Equalizer**: *Balanced* (default), a gentle Harman-style correction that
+  needs no preamp; the full AutoEq Harman correction for leather or fabric
+  pads (measured on the ROG Delta S Core, same driver); or the original sound.
+  Plus bass and treble, with a live frequency-response curve. A lookahead limiter (swh-plugins) at the end
   catches the loudest bass peaks, so the EQ needs only a little headroom and
   stays loud; without it, the whole range is lowered so nothing clips.
 - **Microphone**: level, live meter, RNNoise noise suppression with an
@@ -71,11 +73,19 @@ restart the sound service once.
 | ↑ ↓     | Volume                       |
 | Ctrl+M  | Mute microphone              |
 | E       | EQ on or off                 |
-| 1 2 3   | EQ presets                   |
+| 1 2 3 4 | EQ presets                   |
 | N       | Noise suppression on or off  |
 | L       | Hear yourself                |
 | ?       | Shortcuts                    |
-| Q       | Quit                         |
+| Q       | Close window (keeps running) |
+
+From anywhere (for example a Hyprland bind), the running app takes:
+
+```sh
+riasdelta --toggle-mute   # sound
+riasdelta --toggle-mic    # microphone
+riasdelta --quit
+```
 
 ## Develop
 

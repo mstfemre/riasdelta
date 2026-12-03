@@ -41,6 +41,19 @@ private slots:
         }
     }
 
+    void balancedNeedsNoPreampWithTheLimiter()
+    {
+        // The default must not turn the headset down: that is what made the
+        // pad presets quiet. Without a limiter it still keeps full headroom.
+        Processing::Settings s;
+        QCOMPARE(s.preset, QString("balanced"));
+        QCOMPARE(Processing::preampFor(s, true), 0.0);
+        QVERIFY(Processing::preampFor(s) < -3);
+        const auto bands = Processing::activeBands(s);
+        for (double f : {200.0, 300.0, 500.0})
+            QVERIFY(std::abs(Processing::responseDb(bands, f)) < 1.5);  // mids stay where they are
+    }
+
     void bassBoostAddsHeadroom()
     {
         Processing::Settings s;
@@ -174,7 +187,7 @@ private slots:
             for (int i = 0; i < Processing::BandCount; ++i)
                 QCOMPARE(p.bands[i].type, Processing::SlotTypes[i]);
         }
-        QCOMPARE(Processing::presetById("nonsense").id, QString("harman-leather"));
+        QCOMPARE(Processing::presetById("nonsense").id, QString("balanced"));
     }
 
     void noiseSwitchPicksTheMixerInput()
@@ -273,6 +286,51 @@ private slots:
 
     // ---- battery ---------------------------------------------------------------
 
+    void zeroPercentMeansNoLevel()
+    {
+        QByteArray answer(64, '\0');
+        answer.replace(0, 6, QByteArray("\x12\x07\x00\x00\x02\x00", 6));
+        const auto r = Battery::parseReport(answer);
+        QVERIFY(r.valid);
+        QVERIFY(r.headsetOff);
+    }
+
+    void oneOffAnswerIsNotADisconnect()
+    {
+        Battery::Judge j;
+        Battery::Reading off;
+        off.valid = off.headsetOff = true;
+        Battery::Reading on;
+        on.valid = true;
+        on.level = 74;
+        // A single "no level" while on is asked again, and a good answer clears it.
+        QCOMPARE(j.judge(Battery::Known, 75, off), Battery::Judge::AskAgain);
+        QCOMPARE(j.judge(Battery::Known, 75, on), Battery::Judge::Accept);
+        QCOMPARE(j.judge(Battery::Known, 74, off), Battery::Judge::AskAgain);
+        QCOMPARE(j.judge(Battery::Known, 74, off), Battery::Judge::AskAgain);
+        // The third in a row counts.
+        QCOMPARE(j.judge(Battery::Known, 74, off), Battery::Judge::Accept);
+        // When the level is not known yet there is nothing to doubt.
+        Battery::Judge k;
+        QCOMPARE(k.judge(Battery::Waiting, -1, off), Battery::Judge::Accept);
+    }
+
+    void suddenDropIsConfirmedFirst()
+    {
+        Battery::Judge j;
+        Battery::Reading r;
+        r.valid = true;
+        r.level = 3;
+        QCOMPARE(j.judge(Battery::Known, 75, r), Battery::Judge::AskAgain);
+        r.level = 75;  // it was a glitch
+        QCOMPARE(j.judge(Battery::Known, 75, r), Battery::Judge::Accept);
+        r.level = 3;
+        QCOMPARE(j.judge(Battery::Known, 75, r), Battery::Judge::AskAgain);
+        QCOMPARE(j.judge(Battery::Known, 75, r), Battery::Judge::Accept);  // said twice: real
+        r.level = 72;  // normal drain is taken at once
+        QCOMPARE(j.judge(Battery::Known, 75, r), Battery::Judge::Accept);
+    }
+
     void findsTheVendorInterface()
     {
         QTemporaryDir dir;
@@ -361,13 +419,14 @@ private slots:
 
     void turkishCatalogCoversEveryString()
     {
-        // Every qsTr() in the QML has a Turkish entry, so nothing shows in English.
+        // Every qsTr() in the QML and every tr() / QT_TR_NOOP() in the C++ has
+        // a Turkish entry, so nothing shows in English.
         QFile catalog(QStringLiteral(SRCDIR) + "/../src/i18n/tr.json");
         QVERIFY(catalog.open(QIODevice::ReadOnly));
         const auto object = QJsonDocument::fromJson(catalog.readAll()).object();
         // A plain literal: moc's tokenizer loses track inside custom-delimiter raw strings.
-        const QRegularExpression call("qsTr\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)");
-        for (const auto &info : QDir(QStringLiteral(SRCDIR) + "/../src").entryInfoList({"*.qml"})) {
+        const QRegularExpression call("(?:qsTr|\\btr|QT_TR_NOOP)\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)");
+        for (const auto &info : QDir(QStringLiteral(SRCDIR) + "/../src").entryInfoList({"*.qml", "*.cpp"})) {
             QFile qml(info.filePath());
             QVERIFY(qml.open(QIODevice::ReadOnly));
             auto it = call.globalMatch(QString::fromUtf8(qml.readAll()));

@@ -4,4 +4,15 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 "$ROOT/bin/build"
 cd "$ROOT/pkgbuild"
-exec makepkg -fsi "$@"
+makepkg -fsi "$@"
+
+# The old instance keeps running after the package is replaced: end it and
+# start the new one hidden (autostart runs it as a systemd user unit).
+riasdelta --quit || true
+sleep 1
+if systemctl --user is-enabled --quiet app-riasdelta@autostart.service 2>/dev/null \
+   || systemctl --user is-active --quiet app-riasdelta@autostart.service 2>/dev/null; then
+  systemctl --user restart app-riasdelta@autostart.service
+else
+  setsid -f riasdelta --hide
+fi

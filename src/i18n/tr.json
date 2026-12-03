@@ -2,6 +2,7 @@
   "%1 dB": "%1 dB",
   "%1 kHz · %2-bit": "%1 kHz · %2-bit",
   "pactl was not found. Install libpulse to control the headset.": "pactl bulunamadı. Kulaklığı kontrol etmek için libpulse paketini kur.",
+  "Balanced": "Dengeli",
   "Leather pads": "Deri ped",
   "Fabric pads": "Kumaş ped",
   "Original": "Orijinal",
@@ -22,7 +23,6 @@
   "Make default": "Varsayılan yap",
   "Equalizer": "Ekolayzer",
   "The headset's own sound, with your bass and treble.": "Kulaklığın kendi sesi, senin bas ve tiz ayarınla.",
-  "Corrected to the Harman target from measurements of this headset (AutoEq). Pick the pads you use.": "Bu kulaklığın ölçümlerinden Harman hedefine göre düzeltildi (AutoEq). Kullandığın pedi seç.",
   "EQ is off: the headset plays unprocessed.": "EQ kapalı: kulaklık işlenmemiş sesi çalıyor.",
   "Bass": "Bas",
   "Treble": "Tiz",
@@ -74,5 +74,16 @@
   "Sound and microphone go through this headset": "Ses ve mikrofon bu kulaklıktan geçiyor",
   "Use EQ": "EQ kullan",
   "Battery level": "Pil seviyesi",
-  "This headset does not report charging, and its level is not updated while it charges; the light on the headset shows it.": "Bu kulaklık şarj olduğunu bildirmiyor ve şarj olurken yüzdeyi güncellemiyor; şarjı kulaklığın üzerindeki ışık gösterir."
+  "This headset does not report charging, and its level is not updated while it charges; the light on the headset shows it.": "Bu kulaklık şarj olduğunu bildirmiyor ve şarj olurken yüzdeyi güncellemiyor; şarjı kulaklığın üzerindeki ışık gösterir.",
+  "%1%": "%%1",
+  "Checking…": "Denetleniyor…",
+  "Connection unknown": "Bağlantı bilinmiyor",
+  "A gentle Harman-style correction: fuller bass, clearer voices, nothing turned down.": "Yumuşak, Harman tarzı bir düzeltme: daha dolgun bas, daha net sesler, hiçbir şey kısılmaz.",
+  "The full Harman correction from AutoEq, measured on the ROG Delta S Core (same driver). Pick the pads you use.": "AutoEq'in tam Harman düzeltmesi, ROG Delta S Core üzerinde ölçülmüş (aynı sürücü). Kullandığın pedi seç.",
+  "App": "Uygulama",
+  "Closing the window keeps RiasDelta running in the background for battery alerts.": "Pencereyi kapatmak RiasDelta'yı kapatmaz; pil uyarıları için arka planda çalışmaya devam eder.",
+  "Start at login": "Girişte başlat",
+  "Runs in the background from login, for battery alerts": "Pil uyarıları için oturum açılınca arka planda çalışır",
+  "Quit RiasDelta": "RiasDelta'dan çık",
+  "No alerts until it is opened again": "Yeniden açılana kadar uyarı gelmez"
 }

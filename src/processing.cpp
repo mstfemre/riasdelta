@@ -51,6 +51,16 @@ const QList<Processing::Preset> &Processing::allPresets() {
     // ASUS Essence driver and shell as the Delta S Wireless), corrected to the
     // Harman over-ear target. Bands are reordered into the fixed slot types.
     static const QList<Preset> presets{
+        // The default: the fabric-pad correction at about half strength. The
+        // full AutoEq curves are for the Core, not this headset, and their
+        // narrow +5..+7 dB peaks and broad cut around 250 Hz sounded harsh,
+        // hollow and quiet on it (the cut plus a ~11 dB bass shelf forced the
+        // mids ~8.5 dB down). This stays under the limiter's allowance, so
+        // nothing is turned down at all.
+        {"balanced", QT_TR_NOOP("Balanced"),
+         {{'L', 105, 3.5, 0.70}, {'P', 261, -1.0, 0.41}, {'P', 4271, 3.5, 1.87}, {'P', 1719, 2.5, 1.12},
+          {'P', 2698, -3.0, 1.57}, {'H', 10000, 1.0, 0.70}, {'P', 9616, -0.5, 2.37}, {'P', 65, 0, 2.00},
+          {'P', 120, 0.5, 2.79}, {'P', 207, 0, 3.28}}},
         {"harman-leather", QT_TR_NOOP("Leather pads"),
          {{'L', 105, 9.1, 0.70}, {'P', 89, -6.3, 0.23}, {'P', 1415, 4.5, 1.73}, {'P', 4359, 7.3, 0.94},
           {'P', 2807, -6.4, 1.98}, {'H', 10000, 2.3, 0.70}, {'P', 9850, -1.5, 2.28}, {'P', 46, -0.5, 1.93},
@@ -129,7 +139,7 @@ Processing::Processing(const QString &configDirectory, const QString &settingsFi
 QVariantList Processing::presets() const {
     QVariantList list;
     for (const auto &p : allPresets())
-        list << QVariantMap{{"id", p.id}, {"name", tr(p.name.toUtf8().constData())}};
+        list << QVariantMap{{"id", p.id}, {"name", p.name}};  // translated in QML, so it follows a language change
     return list;
 }
 

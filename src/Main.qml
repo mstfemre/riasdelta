@@ -21,9 +21,32 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
-    readonly property bool present: audio.present
+    // The receiver counts as plugged in when PipeWire sees its sound card or
+    // its HID node is there: one of them can be missing for a moment (a
+    // PipeWire restart, the HID node coming up later) without it being gone.
+    readonly property bool present: audio.present || battery.state !== Battery.NoDongle
+    // Nothing is known yet at start-up: no "not plugged in" flash.
+    readonly property bool starting: !audio.ready && battery.state === Battery.NoDongle
+    // Volume, mute, default device, meter and monitor need the sound card.
+    readonly property bool sinkReady: audio.present
 
-    function percent(v) { return Number(Math.round(v * 100)).toLocaleString(Qt.locale(), 'f', 0) + "%" }
+    function percentOf(n) { return qsTr("%1%").arg(Number(Math.round(n)).toLocaleString(Qt.locale(), 'f', 0)) }
+    function percent(v) { return percentOf(v * 100) }
+    function pickPreset(i) { if (i < processing.presets.length) processing.preset = processing.presets[i].id }
+
+    // Up/Down build on the last volume asked for, so held keys don't lose
+    // steps while PipeWire catches up, and a volume set above 100% elsewhere
+    // is never pulled down by pressing Up.
+    property real volumeTarget: 0
+    property double volumeAt: 0
+    function stepVolume(d) {
+        const now = Date.now()
+        const base = now - volumeAt < 600 ? volumeTarget : audio.outputVolume
+        const next = d > 0 ? (base >= 1 ? base : Math.min(1, base + d)) : Math.max(0, base + d)
+        volumeTarget = next
+        volumeAt = now
+        audio.setOutputVolume(next)
+    }
     function decibels(v) {
         const sign = v > 0 ? "+" : v < 0 ? "−" : ""
         return qsTr("%1 dB").arg(sign + Number(Math.abs(v)).toLocaleString(Qt.locale(), 'f', Math.abs(v) % 1 ? 1 : 0))
@@ -37,6 +60,8 @@ ApplicationWindow {
     // less often.
     onVisibleChanged: if (!visible) audio.monitoring = false
     Binding { target: battery; property: "eager"; value: win.visible }
+    // The corner radius follows Hyprland only while the window is shown.
+    Binding { target: theme; property: "polling"; value: win.visible }
 
     // The meter records from the microphone only while someone can see it.
     Binding { target: audio; property: "metering"; value: win.active && win.visible && win.present }
@@ -46,14 +71,15 @@ ApplicationWindow {
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: win.close() }
     Shortcut { sequence: "Ctrl+Space"; context: Qt.ApplicationShortcut; onActivated: audio.toggleOutputMute() }
     Shortcut { sequence: "Ctrl+M"; context: Qt.ApplicationShortcut; onActivated: audio.toggleInputMute() }
-    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; onActivated: audio.setOutputVolume(Math.min(1, audio.outputVolume + 0.05)) }
-    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; onActivated: audio.setOutputVolume(Math.max(0, audio.outputVolume - 0.05)) }
+    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; onActivated: win.stepVolume(0.05) }
+    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; onActivated: win.stepVolume(-0.05) }
     Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; onActivated: processing.eqEnabled = !processing.eqEnabled }
     Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: processing.noiseAvailable; onActivated: processing.noiseEnabled = !processing.noiseEnabled }
     Shortcut { sequence: "L"; context: Qt.ApplicationShortcut; onActivated: audio.monitoring = !audio.monitoring }
-    Shortcut { sequence: "1"; context: Qt.ApplicationShortcut; onActivated: processing.preset = processing.presets[0].id }
-    Shortcut { sequence: "2"; context: Qt.ApplicationShortcut; onActivated: processing.preset = processing.presets[1].id }
-    Shortcut { sequence: "3"; context: Qt.ApplicationShortcut; onActivated: processing.preset = processing.presets[2].id }
+    Shortcut { sequence: "1"; context: Qt.ApplicationShortcut; onActivated: win.pickPreset(0) }
+    Shortcut { sequence: "2"; context: Qt.ApplicationShortcut; onActivated: win.pickPreset(1) }
+    Shortcut { sequence: "3"; context: Qt.ApplicationShortcut; onActivated: win.pickPreset(2) }
+    Shortcut { sequence: "4"; context: Qt.ApplicationShortcut; onActivated: win.pickPreset(3) }
 
     Rectangle {
         anchors.fill: parent
@@ -117,15 +143,20 @@ ApplicationWindow {
                             implicitWidth: 8
                             implicitHeight: 8
                             radius: 4
-                            color: !win.present || battery.state === Battery.Unresponsive ? Style.red
-                                 : battery.state === Battery.HeadsetOff ? Style.yellow : Style.green
+                            color: win.starting ? Style.tertiary
+                                 : !win.present || battery.state === Battery.Unresponsive ? Style.red
+                                 : battery.state === Battery.HeadsetOff ? Style.yellow
+                                 : battery.state === Battery.Known ? Style.green : Style.tertiary
                         }
                         GlassText {
                             Layout.fillWidth: true
-                            text: !win.present ? qsTr("Receiver not plugged in")
+                            text: win.starting ? qsTr("Checking…")
+                                : !win.present ? qsTr("Receiver not plugged in")
                                 : battery.state === Battery.Unresponsive ? qsTr("Receiver not responding")
                                 : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
-                                : qsTr("Connected · 2.4 GHz")
+                                : battery.state === Battery.Known ? qsTr("Connected · 2.4 GHz")
+                                : battery.state === Battery.NoPermission ? qsTr("Connection unknown")
+                                : qsTr("Checking…")
                             color: Style.secondary
                             font.pixelSize: 14
                             elide: Text.ElideRight
@@ -136,7 +167,6 @@ ApplicationWindow {
                 // ---- battery --------------------------------------------------
                 Card {
                     title: qsTr("Battery")
-                    dimmed: !win.present
                     footer: qsTr("This headset does not report charging, and its level is not updated while it charges; the light on the headset shows it.")
 
                     RowLayout {
@@ -152,16 +182,15 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 1
                             GlassText {
-                                text: battery.state === Battery.Known
-                                      ? Number(battery.level).toLocaleString(Qt.locale(), 'f', 0) + "%"
-                                      : "—"
+                                text: battery.state === Battery.Known ? win.percentOf(battery.level) : "—"
                                 font.pixelSize: 22
                                 font.weight: Font.Medium
                                 font.features: { "tnum": 1 }
                             }
                             GlassText {
                                 Layout.fillWidth: true
-                                text: !win.present ? qsTr("Receiver not plugged in")
+                                text: win.starting ? qsTr("Reading…")
+                                    : !win.present ? qsTr("Receiver not plugged in")
                                     : battery.state === Battery.Known ? qsTr("Battery level")
                                     : battery.state === Battery.HeadsetOff ? qsTr("Headset is off")
                                     : battery.state === Battery.NoPermission ? qsTr("No access to the receiver")
@@ -173,7 +202,7 @@ ApplicationWindow {
                             }
                         }
                         GlassText {
-                            visible: win.present && audio.format !== ""
+                            visible: win.sinkReady && audio.format !== ""
                             Layout.alignment: Qt.AlignTop
                             text: audio.format
                             color: Style.tertiary
@@ -199,7 +228,7 @@ ApplicationWindow {
                     text: audio.error
                 }
                 Notice {
-                    visible: audio.error === "" && !win.present
+                    visible: audio.error === "" && !win.starting && !win.present
                     icon: "\u{F02CB}"
                     tone: Style.secondary
                     text: qsTr("Plug in the ROG Delta S Wireless receiver. Settings below are kept and apply as soon as it is back.")
@@ -227,9 +256,9 @@ ApplicationWindow {
                 // ---- output ---------------------------------------------------
                 Card {
                     title: qsTr("Sound")
-                    dimmed: !win.present
 
                     LevelSlider {
+                        enabled: win.sinkReady
                         label: qsTr("Volume")
                         valueText: audio.outputMuted ? qsTr("Muted") : win.percent(shown)
                         value: audio.outputVolume
@@ -238,6 +267,7 @@ ApplicationWindow {
                     }
                     Separator {}
                     SettingRow {
+                        enabled: win.sinkReady
                         title: qsTr("Mute sound")
                         Toggle {
                             checked: audio.outputMuted
@@ -246,6 +276,7 @@ ApplicationWindow {
                     }
                     Separator {}
                     SettingRow {
+                        enabled: win.sinkReady
                         title: qsTr("Default device")
                         subtitle: audio.isDefault ? qsTr("Sound and microphone go through this headset")
                                                   : qsTr("Another device is the default")
@@ -288,7 +319,9 @@ ApplicationWindow {
                     footer: !processing.eqEnabled ? qsTr("EQ is off: the headset plays unprocessed.")
                           : (processing.preset === "flat"
                              ? qsTr("The headset's own sound, with your bass and treble.")
-                             : qsTr("Corrected to the Harman target from measurements of this headset (AutoEq). Pick the pads you use."))
+                             : processing.preset === "balanced"
+                             ? qsTr("A gentle Harman-style correction: fuller bass, clearer voices, nothing turned down.")
+                             : qsTr("The full Harman correction from AutoEq, measured on the ROG Delta S Core (same driver). Pick the pads you use."))
                             + (!processing.eqEnabled ? ""
                                : processing.limiterAvailable
                                  ? " " + (processing.preamp < 0 ? qsTr("Headroom %1, and a limiter catches the loudest peaks").arg(win.decibels(processing.preamp))
@@ -311,7 +344,7 @@ ApplicationWindow {
                         enabled: processing.eqEnabled
                         opacity: enabled ? 1 : 0.45
                         Segments {
-                            options: processing.presets
+                            options: processing.presets.map(p => ({ id: p.id, name: qsTranslate("Processing", p.name) }))
                             current: processing.preset
                             onPicked: id => processing.preset = id
                         }
@@ -323,7 +356,6 @@ ApplicationWindow {
                     Separator {}
                     LevelSlider {
                         enabled: processing.eqEnabled
-                        opacity: enabled ? 1 : 0.45
                         label: qsTr("Bass")
                         valueText: win.decibels(shown)
                         bipolar: true
@@ -334,7 +366,6 @@ ApplicationWindow {
                     Separator {}
                     LevelSlider {
                         enabled: processing.eqEnabled
-                        opacity: enabled ? 1 : 0.45
                         label: qsTr("Treble")
                         valueText: win.decibels(shown)
                         bipolar: true
@@ -347,12 +378,12 @@ ApplicationWindow {
                 // ---- microphone -------------------------------------------------
                 Card {
                     title: qsTr("Microphone")
-                    dimmed: !win.present
                     footer: processing.noiseAvailable && processing.noiseEnabled
                             ? qsTr("Higher closes the microphone between words more firmly. Lower it if quiet words get cut.")
                             : ""
 
                     LevelSlider {
+                        enabled: win.sinkReady
                         label: qsTr("Level")
                         valueText: audio.inputMuted ? qsTr("Muted") : win.percent(shown)
                         value: audio.inputVolume
@@ -360,6 +391,8 @@ ApplicationWindow {
                         onMoved: v => audio.setInputVolume(v)
                     }
                     ColumnLayout {
+                        enabled: win.sinkReady
+                        opacity: enabled ? 1 : 0.45
                         Layout.fillWidth: true
                         Layout.leftMargin: 18
                         Layout.rightMargin: 16
@@ -378,6 +411,7 @@ ApplicationWindow {
                     }
                     Separator {}
                     SettingRow {
+                        enabled: win.sinkReady
                         title: qsTr("Mute microphone")
                         Toggle {
                             checked: audio.inputMuted
@@ -417,11 +451,52 @@ ApplicationWindow {
                     }
                     Separator {}
                     SettingRow {
+                        enabled: win.sinkReady
                         title: qsTr("Hear yourself")
                         subtitle: qsTr("Plays the microphone in the headset while this is on")
                         Toggle {
                             checked: audio.monitoring
                             onToggled: audio.monitoring = !audio.monitoring
+                        }
+                    }
+                }
+
+                // ---- the app itself ---------------------------------------------
+                Card {
+                    title: qsTr("App")
+                    footer: qsTr("Closing the window keeps RiasDelta running in the background for battery alerts.")
+
+                    SettingRow {
+                        title: qsTr("Start at login")
+                        subtitle: qsTr("Runs in the background from login, for battery alerts")
+                        Toggle {
+                            checked: session.startAtLogin
+                            onToggled: session.startAtLogin = !session.startAtLogin
+                        }
+                    }
+                    Separator {}
+                    SettingRow {
+                        title: qsTr("Quit RiasDelta")
+                        subtitle: qsTr("No alerts until it is opened again")
+                        Rectangle {
+                            implicitWidth: quitLabel.implicitWidth + 24
+                            implicitHeight: 30
+                            radius: height / 2
+                            color: Qt.rgba(1, 1, 1, 0.12)
+                            border.color: Qt.rgba(1, 1, 1, 0.18)
+                            GlassText {
+                                id: quitLabel
+                                anchors.centerIn: parent
+                                text: qsTr("Quit")
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                color: Style.red
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: session.quit()
+                            }
                         }
                     }
                 }
@@ -467,7 +542,7 @@ ApplicationWindow {
                             ["↑ ↓", qsTr("Volume")],
                             ["Ctrl+M", qsTr("Mute microphone")],
                             ["E", qsTr("EQ on or off")],
-                            ["1 2 3", qsTr("EQ presets")],
+                            ["1 2 3 4", qsTr("EQ presets")],
                             ["N", qsTr("Noise suppression on or off")],
                             ["L", qsTr("Hear yourself")],
                             ["?", qsTr("This help")],

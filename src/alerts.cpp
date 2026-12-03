@@ -53,11 +53,12 @@ QList<Alerts::Event> Alerts::Tracker::update(Battery::State state, int level, in
     return events;
 }
 
-Alerts::Alerts(Battery *battery, Audio *audio, const QString &settingsFile, QObject *parent)
+Alerts::Alerts(Battery *battery, Audio *audio, const QString &settingsFile, bool live, QObject *parent)
     : QObject(parent),
       m_battery(battery),
       m_audio(audio),
-      m_settingsFile(settingsFile.isEmpty() ? QDir::homePath() + "/.config/riasdelta/settings.ini" : settingsFile) {
+      m_settingsFile(settingsFile.isEmpty() ? QDir::homePath() + "/.config/riasdelta/settings.ini" : settingsFile),
+      m_live(live) {
     QSettings ini(m_settingsFile, QSettings::IniFormat);
     m_notifications = ini.value("alerts/notifications", m_notifications).toBool();
     m_speakerFallback = ini.value("alerts/speakerFallback", m_speakerFallback).toBool();
@@ -83,6 +84,8 @@ void Alerts::setSpeakerFallback(bool on) {
     m_speakerFallback = on;
     save();
     emit changed();
+    if (!m_live)
+        return;
     if (!on)
         m_audio->returnToHeadset();  // undo a switch made earlier, if any
     else if (m_tracker.link == Tracker::Off)
@@ -90,6 +93,8 @@ void Alerts::setSpeakerFallback(bool on) {
 }
 
 void Alerts::save() {
+    if (!m_live)
+        return;
     QDir().mkpath(QFileInfo(m_settingsFile).absolutePath());
     QSettings ini(m_settingsFile, QSettings::IniFormat);
     ini.setValue("alerts/notifications", m_notifications);
@@ -112,9 +117,9 @@ void Alerts::settle() {
     const auto events = m_tracker.update(state, m_battery->level(), &low);
 
     // Sound follows the headset: away while it is off, back once it answers.
-    if (m_speakerFallback && m_tracker.link == Tracker::Off)
+    if (m_live && m_speakerFallback && m_tracker.link == Tracker::Off)
         m_audio->moveToFallback();
-    if (m_tracker.link == Tracker::On)
+    if (m_live && m_tracker.link == Tracker::On)
         m_audio->returnToHeadset();
 
     for (const Event e : events) {
@@ -141,7 +146,7 @@ void Alerts::settle() {
 }
 
 void Alerts::notify(const QString &title, const QString &body, bool urgent) {
-    if (!m_notifications)
+    if (!m_live || !m_notifications)
         return;
     // The synchronous hint lets a newer notice replace the previous one
     // instead of stacking up when the headset goes in and out of range.

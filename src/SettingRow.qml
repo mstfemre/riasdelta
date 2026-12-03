@@ -20,6 +20,7 @@ Item {
         anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
+        opacity: row.enabled ? 1 : 0.45
         GlassText {
             Layout.fillWidth: true
             text: row.title
