@@ -353,8 +353,10 @@ void Audio::updateMeter() {
     // filter WirePlumber puts in front of it, so the meter shows what others
     // will hear. 16 kHz mono is plenty for a meter and costs next to nothing.
     const QStringList args{"--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "--latency", "40ms",
-                           "--target", m_source.name, "-p", "media.role=Production", "-p", "node.name=riasdelta-meter",
-                           "-"};
+                           "--target", m_source.name,
+                           // pw-record takes its stream properties as one -P object; an
+                           // unknown -p made it exit at once, so the meter never moved.
+                           "-P", "{ media.role = Production node.name = riasdelta-meter }", "-"};
     if (m_meter.state() != QProcess::NotRunning && m_meter.arguments() == args)
         return;
     stop(m_meter);
@@ -385,6 +387,8 @@ void Audio::updateMonitor() {
     // headset: what a hardware sidetone would do, with ~20 ms of delay.
     m_monitor.start("pw-loopback", {"--latency", "20", "-n", "riasdelta-monitor",
                                     "-C", m_source.name, "-P", m_sink.name,
-                                    "--capture-props", "node.description=RiasDelta monitor",
-                                    "--playback-props", "media.role=Communication"});
+                                    // Property objects, not key=value: pw-loopback refused the
+                                    // old form with a syntax error and exited.
+                                    "--capture-props", "{ node.description = \"RiasDelta monitor\" }",
+                                    "--playback-props", "{ media.role = Communication }"});
 }

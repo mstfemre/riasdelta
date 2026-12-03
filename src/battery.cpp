@@ -15,6 +15,8 @@ constexpr int SlowPoll = 30 * 1000;
 constexpr int FastPoll = 2 * 1000;
 constexpr int BackgroundPoll = 3 * 1000;
 constexpr int ConfirmDelay = 600;
+constexpr int WriteAttempts = 3;
+constexpr int RetryDelay = 2000;  // ms, then twice that
 }
 
 Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QObject *parent)
@@ -37,6 +39,9 @@ Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QOb
     m_confirm.setSingleShot(true);
     m_confirm.setInterval(ConfirmDelay);
     connect(&m_confirm, &QTimer::timeout, this, &Battery::query);
+    // A failed write is tried again before the receiver counts as hung.
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, &Battery::rescan);
     // While the receiver is missing or hung, look for it again now and then:
     // only sysfs is read, so this costs nothing and never touches the device.
     m_watch.setInterval(3 * 1000);
@@ -132,9 +137,16 @@ void Battery::query() {
                 // Unplugged under us; the watch picks it up when it is back.
                 m_device.clear();
                 setState(NoDongle);
+            } else if (++m_writeFailures < WriteAttempts) {
+                // One failure is not a hung receiver yet (a moment after
+                // resume, a busy bus): open it again a little later.
+                m_retry.start(RetryDelay * m_writeFailures);
+                return;
             } else {
-                // Still there but not taking requests (ETIMEDOUT): its
-                // firmware is hung and only a replug brings it back.
+                // Still there but not taking requests (ETIMEDOUT) WriteAttempts
+                // times over several seconds: its firmware is hung and only a
+                // replug brings it back.
+                m_writeFailures = 0;
                 m_hungDevice = hidDevice(m_sys, QFileInfo(m_device).fileName());
                 setState(Unresponsive);
             }
@@ -164,6 +176,7 @@ void Battery::readReports() {
         const Reading reading = parseReport(QByteArray(buffer, int(n)));
         if (!reading.valid)
             continue;
+        m_writeFailures = 0;
         m_answerTimeout.stop();
         if (m_judge.judge(m_state, m_level, reading) == Judge::AskAgain) {
             m_confirm.start();

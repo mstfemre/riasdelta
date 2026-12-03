@@ -6,13 +6,152 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <cmath>
+#include <memory>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <termios.h>
+#include <unistd.h>
 
 #include "alerts.h"
 #include "audio.h"
 #include "battery.h"
 #include "processing.h"
+#include "session.h"
 #include "theme.h"
 #include "translator.h"
+
+// A fake receiver on a pseudo-terminal: Battery writes its 65-byte requests
+// into the slave, this reads them from the master and answers from a script.
+struct FakePty {
+    int master = -1, slave = -1;
+    QString slavePath;
+    std::unique_ptr<QSocketNotifier> notifier;
+    QByteArray pending;
+    QList<QByteArray> queue;  // one-off answers, used first
+    QByteArray sticky;        // answer once the queue is empty
+    bool silent = false;
+    int asked = 0;
+
+    static QByteArray on(int level) { return QByteArray("\x12\x07\x00\x00\x02", 5) + char(level); }
+    static QByteArray off() { return QByteArray("\xff\xaa", 2); }
+
+    bool open()
+    {
+        master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+        if (master < 0 || grantpt(master) < 0 || unlockpt(master) < 0)
+            return false;
+        slavePath = QString::fromLocal8Bit(ptsname(master));
+        // Our own slave fd keeps the raw settings for the whole test.
+        slave = ::open(slavePath.toLocal8Bit().constData(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+        if (slave < 0)
+            return false;
+        termios t;
+        tcgetattr(slave, &t);
+        cfmakeraw(&t);
+        t.c_lflag &= ~(ECHO | ICANON);
+        tcsetattr(slave, TCSANOW, &t);
+        notifier = std::make_unique<QSocketNotifier>(master, QSocketNotifier::Read);
+        QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(), [this] { readRequests(); });
+        return true;
+    }
+
+    void close()
+    {
+        notifier.reset();
+        if (master >= 0) ::close(master);
+        if (slave >= 0) ::close(slave);
+        master = slave = -1;
+    }
+
+    void readRequests()
+    {
+        char buffer[512];
+        const ssize_t n = ::read(master, buffer, sizeof buffer);
+        if (n <= 0) {
+            if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+                notifier->setEnabled(false);
+            return;
+        }
+        pending.append(buffer, int(n));
+        while (pending.size() >= 65) {
+            const QByteArray request = pending.left(65);
+            pending.remove(0, 65);
+            if (request.left(3) != QByteArray("\x00\x12\x07", 3))
+                continue;
+            ++asked;
+            if (silent)
+                continue;
+            const QByteArray reply = queue.isEmpty() ? sticky : queue.takeFirst();
+            if (!reply.isEmpty())
+                (void)::write(master, reply.constData(), reply.size());
+        }
+    }
+};
+
+struct Rig {
+    QTemporaryDir sys, dev, settings;
+    FakePty fake;
+    std::unique_ptr<Battery> battery;
+    std::unique_ptr<Alerts> alerts;
+    std::unique_ptr<QSignalSpy> events;
+    QList<QPair<Battery::State, int>> log;  // every change of state/level
+    QElapsedTimer clock;
+
+    void makeSysNode()
+    {
+        QDir(sys.path()).mkpath("hidraw4/device");
+        writeFile(sys.path() + "/hidraw4/device/uevent", "HID_ID=0003:00000B05:00001A31\n");
+        writeFile(sys.path() + "/hidraw4/device/report_descriptor", QByteArray("\x06\x00\xff\x09\x01", 5));
+    }
+    bool plugIn()
+    {
+        if (!fake.open()) return false;
+        makeSysNode();
+        return QFile::link(fake.slavePath, dev.path() + "/hidraw4");
+    }
+    void unplug()
+    {
+        QDir(sys.path() + "/hidraw4").removeRecursively();
+        QFile::remove(dev.path() + "/hidraw4");
+        fake.close();
+    }
+    bool start(const QByteArray &sticky, bool eager = false)
+    {
+        fake.sticky = sticky;
+        if (!plugIn()) return false;
+        battery = std::make_unique<Battery>(sys.path(), dev.path());
+        battery->setEager(eager);
+        QObject::connect(battery.get(), &Battery::changed, battery.get(),
+                         [this] { log << qMakePair(battery->state(), battery->level()); });
+        alerts = std::make_unique<Alerts>(battery.get(), nullptr, settings.path() + "/s.ini", false);
+        events = std::make_unique<QSignalSpy>(alerts.get(), &Alerts::announced);
+        clock.start();
+        return true;
+    }
+    QList<int> eventsOf(Alerts::Event e) const
+    {
+        QList<int> levels;
+        for (const auto &args : *events)
+            if (args.at(0).value<Alerts::Event>() == e)
+                levels << args.at(1).toInt();
+        return levels;
+    }
+    bool everLeftKnownAfterFirstKnown() const
+    {
+        bool seen = false;
+        for (const auto &[state, level] : log) {
+            if (state == Battery::Known) seen = true;
+            else if (seen) return true;
+        }
+        return false;
+    }
+    static void writeFile(const QString &path, const QByteArray &contents)
+    {
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly)) f.write(contents);
+    }
+};
+
 
 class RiasDeltaTests : public QObject {
     Q_OBJECT
@@ -383,9 +522,205 @@ private slots:
         QTemporaryDir dev;
         QVERIFY(QFile::link("/dev/full", dev.path() + "/hidraw4"));
         Battery battery(dir.path(), dev.path());
-        QCOMPARE(battery.state(), Battery::Unresponsive);
+        // Not at the first failed write: it is tried twice more first.
+        QVERIFY(battery.state() != Battery::Unresponsive);
+        QTRY_COMPARE_WITH_TIMEOUT(battery.state(), Battery::Unresponsive, 10000);
         battery.rescan();  // same receiver, still hung: left alone
         QCOMPARE(battery.state(), Battery::Unresponsive);
+    }
+
+    // ---- battery + alerts against a fake receiver --------------------------------
+
+    void fakeStartupOn()
+    {
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        QCOMPARE(r.battery->level(), 75);
+        QTest::qWait(500);
+        QVERIFY(r.events->isEmpty());
+        QVERIFY(r.fake.asked >= 1);
+    }
+
+    void fakeStartupOffThenOn()
+    {
+        Rig r;
+        QVERIFY(r.start(FakePty::off()));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::HeadsetOff, 3000);
+        QTest::qWait(8600);  // the first settled off only sets the scene
+        QVERIFY(r.events->isEmpty());
+        r.fake.sticky = FakePty::on(75);
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 5000);  // background poll, 3 s
+        QCOMPARE(r.battery->level(), 75);
+        QTest::qWait(500);
+        QCOMPARE(r.eventsOf(Alerts::Connected).size(), 1);
+        QCOMPARE(r.events->size(), 1);
+    }
+
+    void fakeSingleNoLevelAnswerIsIgnored()
+    {
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        r.fake.queue << QByteArray("\x12\x07\x00\x00\x02\xfe", 6);
+        r.battery->query();  // stands in for the 30 s poll
+        QTRY_VERIFY_WITH_TIMEOUT(r.fake.asked >= 3 && r.fake.queue.isEmpty(), 3000);
+        QTest::qWait(1500);  // the confirming ask comes 600 ms later
+        QCOMPARE(r.battery->state(), Battery::Known);
+        QCOMPARE(r.battery->level(), 75);
+        QVERIFY(!r.everLeftKnownAfterFirstKnown());
+        QVERIFY(r.events->isEmpty());
+    }
+
+    void fakeSingleGlitchLevelIsIgnored()
+    {
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        r.fake.queue << FakePty::on(3);
+        r.battery->query();
+        QTest::qWait(2000);
+        QCOMPARE(r.battery->state(), Battery::Known);
+        QCOMPARE(r.battery->level(), 75);
+        for (const auto &[state, level] : r.log)
+            QVERIFY(level != 3);
+        QVERIFY(!r.everLeftKnownAfterFirstKnown());
+        QVERIFY(r.events->isEmpty());
+    }
+
+    void fakeZeroPercentForeverIsOffNotLow()
+    {
+        // "Battery empty" plus "disconnected" when the headset was switched off.
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        r.fake.sticky = FakePty::on(0);
+        r.battery->query();
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::HeadsetOff, 4000);  // 3 answers, 600 ms apart
+        QElapsedTimer sinceOff;
+        sinceOff.start();
+        QTest::qWait(7000);
+        QVERIFY(r.events->isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(r.eventsOf(Alerts::Disconnected).size(), 1, 3000);
+        QVERIFY2(sinceOff.elapsed() >= 7000, qPrintable(QString::number(sinceOff.elapsed())));
+        QTest::qWait(4000);
+        QCOMPARE(r.events->size(), 1);
+        QVERIFY(r.eventsOf(Alerts::Low).isEmpty());
+    }
+
+    void fakeRealOffThenOn()
+    {
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        r.fake.sticky = FakePty::off();
+        r.battery->query();
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::HeadsetOff, 4000);
+        QElapsedTimer sinceOff;
+        sinceOff.start();
+        QTest::qWait(7000);
+        QVERIFY(r.events->isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(r.eventsOf(Alerts::Disconnected).size(), 1, 3000);
+        QVERIFY2(sinceOff.elapsed() >= 7000, qPrintable(QString::number(sinceOff.elapsed())));
+        r.fake.sticky = FakePty::on(70);
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.eventsOf(Alerts::Connected).size(), 1, 1000);
+        QTest::qWait(1000);
+        QCOMPARE(r.events->size(), 2);
+        QVERIFY(r.eventsOf(Alerts::Low).isEmpty());
+    }
+
+    void fakeShortDropAnnouncesNothing()
+    {
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        r.fake.sticky = FakePty::off();
+        r.battery->query();
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::HeadsetOff, 4000);
+        QTest::qWait(2000);
+        r.fake.sticky = FakePty::on(75);  // back after ~3 s; the 3 s poll sees it
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 5000);
+        QTest::qWait(9000);  // longer than DisconnectDelay: nothing may fire late
+        QVERIFY(r.events->isEmpty());
+    }
+
+    void fakeLowBatteryPath()
+    {
+        Rig r;
+        QVERIFY(r.start(FakePty::on(25)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        QVERIFY(r.events->isEmpty());
+        for (int level : {20, 19, 10, 5}) {
+            r.fake.sticky = FakePty::on(level);
+            r.battery->query();
+            QTRY_COMPARE_WITH_TIMEOUT(r.battery->level(), level, 2000);  // steps of <=10: no confirmation
+        }
+        QTest::qWait(1000);
+        QCOMPARE(r.eventsOf(Alerts::Low), (QList<int>{20, 10, 5}));
+        QCOMPARE(r.events->size(), 3);
+    }
+
+    void fakeSilentReceiverWhileKnown()
+    {
+        // Documents current behaviour: no answer is not an off while Known.
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        r.fake.silent = true;
+        const int asked = r.fake.asked;
+        r.battery->query();
+        QTRY_VERIFY_WITH_TIMEOUT(r.fake.asked > asked, 1000);
+        QTest::qWait(12000);
+        QCOMPARE(r.battery->state(), Battery::Known);
+        QCOMPARE(r.battery->level(), 75);
+        QVERIFY(r.events->isEmpty());
+    }
+
+    void fakeUnplugAndReplug()
+    {
+        // A pty can't fail a write with ENODEV, but closing its master makes the
+        // slave read fail (EIO), which is the other way an unplug shows.
+        Rig r;
+        QVERIFY(r.start(FakePty::on(75)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        r.unplug();
+        r.battery->query();  // poll after the unplug
+        QTRY_VERIFY_WITH_TIMEOUT(r.battery->state() == Battery::NoDongle, 4000);
+        QTest::qWait(500);
+        QVERIFY(r.events->isEmpty());
+        // Replug: new node, new pty.
+        r.fake.sticky = FakePty::on(60);
+        QVERIFY(r.plugIn());
+        r.battery->rescan();
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 3000);
+        QCOMPARE(r.battery->level(), 60);
+        QTest::qWait(1000);
+        QVERIFY(r.events->isEmpty());
+    }
+
+    // ---- session ---------------------------------------------------------------
+
+    void startAtLoginWritesAndRemovesOnlyItsOwnOverride()
+    {
+        QTemporaryDir dir;
+        Session session(dir.path());
+        QVERIFY(session.startAtLogin());  // no override: the system entry runs
+        session.setStartAtLogin(false);
+        QVERIFY(!session.startAtLogin());
+        QFile written(dir.path() + "/riasdelta.desktop");
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QVERIFY(written.readAll().contains("Hidden=true"));
+        written.close();
+        session.setStartAtLogin(true);
+        QVERIFY(session.startAtLogin());
+        QVERIFY(!QFile::exists(dir.path() + "/riasdelta.desktop"));
+        // An override the user wrote is never deleted.
+        write(dir.path() + "/riasdelta.desktop", "[Desktop Entry]\nHidden=true\n");
+        Session other(dir.path());
+        QVERIFY(!other.startAtLogin());
+        other.setStartAtLogin(true);
+        QVERIFY(QFile::exists(dir.path() + "/riasdelta.desktop"));
     }
 
     // ---- theme and language ----------------------------------------------------

@@ -123,6 +123,7 @@ void Alerts::settle() {
         m_audio->returnToHeadset();
 
     for (const Event e : events) {
+        emit announced(e, e == Low ? low : m_battery->level());
         switch (e) {
         case Connected:
             notify(tr("Headset connected"), tr("Battery %1%").arg(m_battery->level()), false);

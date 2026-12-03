@@ -22,6 +22,7 @@ class Alerts : public QObject {
 
 public:
     enum Event { Connected, Disconnected, Low, ReceiverHung };
+    Q_ENUM(Event)
 
     // The decisions, without timers or side effects, so tests can drive them.
     struct Tracker {
@@ -49,6 +50,8 @@ public:
 
 signals:
     void changed();
+    // Every event settled, whether or not a notification is shown.
+    void announced(Alerts::Event event, int level);
 
 private:
     void batteryChanged();
