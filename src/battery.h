@@ -83,11 +83,12 @@ private:
     void readReports();
 
     QString m_sys, m_dev, m_device, m_hungDevice;
+    int m_writeFailures = 0;
     int m_fd = -1;
     std::unique_ptr<QSocketNotifier> m_notifier;
     State m_state = NoDongle;
     int m_level = -1;
     bool m_eager = true;
     Judge m_judge;
-    QTimer m_poll, m_answerTimeout, m_watch, m_confirm;
+    QTimer m_poll, m_answerTimeout, m_watch, m_confirm, m_retry;
 };

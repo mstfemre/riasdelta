@@ -1,7 +1,7 @@
 QT += core gui qml quick quickcontrols2
 
 CONFIG += c++17 release
-VERSION = 0.5.0
+VERSION = 0.5.1
 DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 TARGET = riasdelta
 TEMPLATE = app

@@ -535,6 +535,8 @@ void Processing::probeFilters() {
             const bool hasRn = out.contains("\"rn:VAD Threshold (%)\"");
             m_micLoaded = out.contains("\"mix:Gain 1\"") && hasRn == m_rnnoise;
             const bool stale = !(m_eqLoaded && m_micLoaded);
+            if (!stale)
+                m_autoTries = 0;  // the limit is for one broken graph, not for the app's lifetime
             m_needsRestart = m_legacyLoaded;
             emit loadedChanged();
             // A new graph (app update, a plugin installed) loads at once;
