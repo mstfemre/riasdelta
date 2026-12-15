@@ -4,6 +4,7 @@
 #include <QSocketNotifier>
 #include <QTimer>
 #include <memory>
+#include <sys/types.h>
 
 // Battery level of the headset, read from the dongle's vendor HID interface
 // (usage page FF00, 64-byte reports, interface 4 of 0B05:1A31). Reading needs
@@ -71,6 +72,8 @@ public:
     static QString hidDevice(const QString &sysClassHidraw, const QString &node);
     static QList<QByteArray> queries();
     static Reading parseReport(const QByteArray &report);
+    // Stands in for write(2) on the receiver when set (tests).
+    static inline ssize_t (*writeForTests)(int fd, const void *data, size_t size) = nullptr;
 
 signals:
     void changed();
@@ -81,14 +84,19 @@ private:
     void setState(State state);
     void updatePollRate();
     void readReports();
+    void writeFailed(int error);
+    void declareHung();
+    void forgetFailures();
 
     QString m_sys, m_dev, m_device, m_hungDevice;
+    QString m_failingDevice;  // HID device the current streak of failed writes is about
     int m_writeFailures = 0;
+    bool m_onlyTimeouts = true;  // every failure since the last answer timed out
     int m_fd = -1;
     std::unique_ptr<QSocketNotifier> m_notifier;
     State m_state = NoDongle;
     int m_level = -1;
     bool m_eager = true;
     Judge m_judge;
-    QTimer m_poll, m_answerTimeout, m_watch, m_confirm, m_retry;
+    QTimer m_poll, m_answerTimeout, m_watch, m_confirm, m_retry, m_hungCheck;
 };

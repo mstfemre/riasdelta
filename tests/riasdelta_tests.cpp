@@ -512,21 +512,124 @@ private slots:
 
     void hungReceiverDoesNotRecurse()
     {
-        // A write that fails while the node is still listed (a hung receiver
-        // answers ETIMEDOUT) used to rescan -> query -> rescan until the stack
-        // overflowed. /dev/full stands in: every write to it fails.
-        QTemporaryDir dir;
-        QDir(dir.path()).mkpath("hidraw4/device");
-        write(dir.path() + "/hidraw4/device/uevent", "HID_ID=0003:00000B05:00001A31\n");
-        write(dir.path() + "/hidraw4/device/report_descriptor", QByteArray("\x06\x00\xff\x09\x01", 5));
-        QTemporaryDir dev;
-        QVERIFY(QFile::link("/dev/full", dev.path() + "/hidraw4"));
-        Battery battery(dir.path(), dev.path());
+        // A write that fails while the node is still listed used to rescan ->
+        // query -> rescan until the stack overflowed. Here every write fails
+        // (EIO) and nothing ever answers.
+        Battery::writeForTests = [](int, const void *, size_t) -> ssize_t {
+            errno = EIO;
+            return -1;
+        };
+        Rig r;
+        QVERIFY(r.start(FakePty::on(60)));
         // Not at the first failed write: it is tried twice more first.
-        QVERIFY(battery.state() != Battery::Unresponsive);
-        QTRY_COMPARE_WITH_TIMEOUT(battery.state(), Battery::Unresponsive, 10000);
-        battery.rescan();  // same receiver, still hung: left alone
-        QCOMPARE(battery.state(), Battery::Unresponsive);
+        QVERIFY(r.battery->state() != Battery::Unresponsive);
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Unresponsive, 10000);
+        r.battery->rescan();  // not a timeout: tried again, still failing
+        Battery::writeForTests = nullptr;
+        QCOMPARE(r.battery->state(), Battery::Unresponsive);
+    }
+
+    void timedOutReceiverIsLeftAlone()
+    {
+        // ETIMEDOUT is the real firmware hang: every write blocks for seconds,
+        // so the receiver is not touched again until it is enumerated anew.
+        static int writes = 0;
+        writes = 0;
+        Battery::writeForTests = [](int, const void *, size_t) -> ssize_t {
+            ++writes;
+            errno = ETIMEDOUT;
+            return -1;
+        };
+        Rig r;
+        QVERIFY(r.start(FakePty::off()));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Unresponsive, 10000);
+        const int before = writes;
+        r.battery->rescan();
+        QTest::qWait(3500);  // a watch round
+        Battery::writeForTests = nullptr;
+        QCOMPARE(r.battery->state(), Battery::Unresponsive);
+        QCOMPARE(writes, before);
+        QCOMPARE(r.eventsOf(Alerts::ReceiverHung).size(), 1);
+    }
+
+    void protocolErrorsWithAnswersAreNotAHang()
+    {
+        // Captured 2026-12-15 with the headset off: now and then a write fails
+        // with EPROTO although the receiver took it and answers. Closing the
+        // node on it lost those answers, three in a row counted as a hung
+        // receiver, and the app sat in Unresponsive all day with a critical
+        // notice up. Worst case here: every write says EPROTO.
+        Battery::writeForTests = [](int fd, const void *data, size_t size) -> ssize_t {
+            if (::write(fd, data, size) < 0)
+                return -1;
+            errno = EPROTO;
+            return -1;
+        };
+        Rig r;
+        QVERIFY(r.start(QByteArray("\x12\x07\x00\x00\x00\x00", 6)));  // off, as captured
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::HeadsetOff, 3000);
+        QTest::qWait(12000);
+        Battery::writeForTests = nullptr;
+        for (const auto &entry : r.log)
+            QVERIFY(entry.first != Battery::Unresponsive);
+        QVERIFY(r.events->isEmpty());
+        QVERIFY(r.fake.asked >= 3);
+    }
+
+    void lateAnswerToTheThirdFailureCounts()
+    {
+        // Two failed writes nobody answers, then ones that fail with EPROTO
+        // but are answered: the answer to the third must still be read.
+        static int writes = 0;
+        writes = 0;
+        Battery::writeForTests = [](int fd, const void *data, size_t size) -> ssize_t {
+            if (++writes > 2 && ::write(fd, data, size) < 0)
+                return -1;
+            errno = EPROTO;
+            return -1;
+        };
+        Rig r;
+        QVERIFY(r.start(FakePty::on(70)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 10000);
+        QTest::qWait(3000);
+        Battery::writeForTests = nullptr;
+        for (const auto &entry : r.log)
+            QVERIFY(entry.first != Battery::Unresponsive);
+        QVERIFY(r.eventsOf(Alerts::ReceiverHung).isEmpty());
+    }
+
+    void mixedFailuresAreNotLockedOut()
+    {
+        // EPROTO, EPROTO, then a timeout: not all timeouts, so not the
+        // firmware hang; the app keeps trying and recovers by itself.
+        static int writes = 0;
+        writes = 0;
+        Battery::writeForTests = [](int, const void *, size_t) -> ssize_t {
+            errno = ++writes % 3 == 0 ? ETIMEDOUT : EPROTO;
+            return -1;
+        };
+        Rig r;
+        QVERIFY(r.start(FakePty::on(55)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Unresponsive, 12000);
+        Battery::writeForTests = nullptr;
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 15000);
+        QCOMPARE(r.battery->level(), 55);
+    }
+
+    void unresponsiveWithoutTimeoutComesBack()
+    {
+        // Writes that fail with no answer (not a timeout) for a while, then work.
+        Battery::writeForTests = [](int, const void *, size_t) -> ssize_t {
+            errno = EIO;
+            return -1;
+        };
+        Rig r;
+        QVERIFY(r.start(FakePty::on(60)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Unresponsive, 10000);
+        Battery::writeForTests = nullptr;
+        QTRY_COMPARE_WITH_TIMEOUT(r.battery->state(), Battery::Known, 15000);
+        QCOMPARE(r.battery->level(), 60);
+        QCOMPARE(r.eventsOf(Alerts::ReceiverHung).size(), 1);
     }
 
     // ---- battery + alerts against a fake receiver --------------------------------

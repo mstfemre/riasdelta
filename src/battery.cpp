@@ -17,6 +17,7 @@ constexpr int BackgroundPoll = 3 * 1000;
 constexpr int ConfirmDelay = 600;
 constexpr int WriteAttempts = 3;
 constexpr int RetryDelay = 2000;  // ms, then twice that
+constexpr int AnswerWait = 1500;  // ms for a late answer to a failed write
 }
 
 Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QObject *parent)
@@ -42,6 +43,8 @@ Battery::Battery(const QString &sysClassHidraw, const QString &devDirectory, QOb
     // A failed write is tried again before the receiver counts as hung.
     m_retry.setSingleShot(true);
     connect(&m_retry, &QTimer::timeout, this, &Battery::rescan);
+    m_hungCheck.setSingleShot(true);
+    connect(&m_hungCheck, &QTimer::timeout, this, &Battery::declareHung);
     // While the receiver is missing or hung, look for it again now and then:
     // only sysfs is read, so this costs nothing and never touches the device.
     m_watch.setInterval(3 * 1000);
@@ -76,6 +79,7 @@ void Battery::rescan() {
     const QString node = findControlNode(m_sys);
     if (node.isEmpty()) {
         close();
+        forgetFailures();
         m_device.clear();
         m_hungDevice.clear();
         setState(NoDongle);
@@ -85,7 +89,7 @@ void Battery::rescan() {
     // A hung receiver makes every write block for the USB timeout (seconds,
     // on the UI thread) and then fail, so it is left alone until it is
     // enumerated again: unplugged and back, or reset.
-    if (m_state == Unresponsive && hidDevice(m_sys, node) == m_hungDevice)
+    if (m_state == Unresponsive && !m_hungDevice.isEmpty() && hidDevice(m_sys, node) == m_hungDevice)
         return;
     m_watch.stop();
     m_hungDevice.clear();
@@ -97,9 +101,13 @@ void Battery::rescan() {
         return;
     }
     close();
+    // A receiver plugged in anew starts with a clean slate.
+    if (m_writeFailures && hidDevice(m_sys, node) != m_failingDevice)
+        forgetFailures();
     m_device = path;
     m_fd = ::open(QFile::encodeName(path).constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (m_fd < 0) {
+        forgetFailures();
         setState(errno == EACCES || errno == EPERM ? NoPermission : NoDongle);
         m_watch.start();
         return;
@@ -128,29 +136,12 @@ void Battery::query() {
         // The interface has no report IDs, so hidraw wants a leading 0.
         QByteArray report(ReportSize + 1, '\0');
         report.replace(1, payload.size(), payload);
-        if (::write(m_fd, report.constData(), report.size()) < 0) {
+        const ssize_t written = writeForTests ? writeForTests(m_fd, report.constData(), report.size())
+                                              : ::write(m_fd, report.constData(), report.size());
+        if (written < 0) {
             // Never rescan from here: the node is usually still listed, so
             // rescan would query again and recurse until the stack runs out.
-            const int error = errno;
-            close();
-            if (error == ENODEV) {
-                // Unplugged under us; the watch picks it up when it is back.
-                m_device.clear();
-                setState(NoDongle);
-            } else if (++m_writeFailures < WriteAttempts) {
-                // One failure is not a hung receiver yet (a moment after
-                // resume, a busy bus): open it again a little later.
-                m_retry.start(RetryDelay * m_writeFailures);
-                return;
-            } else {
-                // Still there but not taking requests (ETIMEDOUT) WriteAttempts
-                // times over several seconds: its firmware is hung and only a
-                // replug brings it back.
-                m_writeFailures = 0;
-                m_hungDevice = hidDevice(m_sys, QFileInfo(m_device).fileName());
-                setState(Unresponsive);
-            }
-            m_watch.start();
+            writeFailed(errno);
             return;
         }
     }
@@ -159,24 +150,90 @@ void Battery::query() {
     if (m_state != Known && m_state != HeadsetOff)
         setState(Waiting);
     m_answerTimeout.start();
+    // A verdict on earlier failures waits for this answer too.
+    if (m_hungCheck.isActive())
+        m_hungCheck.start(AnswerWait);
+}
+
+void Battery::writeFailed(int error) {
+    if (error == ENODEV) {
+        // Unplugged under us; the watch picks it up when it is back.
+        close();
+        forgetFailures();
+        m_device.clear();
+        setState(NoDongle);
+        m_watch.start();
+        return;
+    }
+    if (m_writeFailures++ == 0) {
+        m_onlyTimeouts = true;
+        m_failingDevice = hidDevice(m_sys, QFileInfo(m_device).fileName());
+    }
+    m_onlyTimeouts = m_onlyTimeouts && error == ETIMEDOUT;
+    // While the headset is off the receiver now and then fails a write with
+    // EPROTO, yet takes it and answers: the node stays open so that answer
+    // still arrives (and clears the count). A write that timed out has blocked
+    // for seconds, so that node is opened afresh.
+    if (error == ETIMEDOUT)
+        close();
+    if (m_writeFailures < WriteAttempts) {
+        // One failure is not a hung receiver yet: ask again a little later.
+        m_retry.start(RetryDelay * m_writeFailures);
+        return;
+    }
+    // The last one may still be answered: judge once that had its chance.
+    m_hungCheck.start(m_fd >= 0 ? AnswerWait : 0);
+}
+
+// The receiver is gone (or can't be opened): a streak of failed writes no
+// longer says anything about it.
+void Battery::forgetFailures() {
+    m_writeFailures = 0;
+    m_hungCheck.stop();
+    m_retry.stop();
+}
+
+void Battery::declareHung() {
+    if (m_writeFailures < WriteAttempts)
+        return;  // answered in the meantime
+    m_writeFailures = 0;
+    m_retry.stop();
+    close();
+    // Only timeouts are the firmware hang that a replug alone cures, and every
+    // further write would block for seconds, so that receiver is left alone;
+    // after other errors the watch keeps trying and the app comes back by
+    // itself once it answers.
+    m_hungDevice = m_onlyTimeouts ? hidDevice(m_sys, QFileInfo(m_device).fileName()) : QString();
+    setState(Unresponsive);
+    m_watch.start();
 }
 
 void Battery::readReports() {
     char buffer[ReportSize + 1];
     for (;;) {
         const ssize_t n = ::read(m_fd, buffer, sizeof buffer);
-        if (n < 0) {
-            if (errno != EAGAIN && errno != EWOULDBLOCK) {
-                // Open it afresh; rescan finds out whether it is still there.
+        if (n <= 0) {
+            // 0 is end of file: the node went away (a real hidraw node never
+            // reads empty); reading on would spin forever.
+            if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+                // Gone: say so now. Still listed: open it afresh a little
+                // later, not straight away, or a node that keeps failing
+                // reads would be reopened in a tight loop.
                 close();
-                rescan();
+                if (findControlNode(m_sys).isEmpty())
+                    rescan();
+                else
+                    m_retry.start(RetryDelay);
             }
             return;
         }
         const Reading reading = parseReport(QByteArray(buffer, int(n)));
         if (!reading.valid)
             continue;
+        // Answered: whatever failed before was not a hang.
         m_writeFailures = 0;
+        m_hungCheck.stop();
+        m_retry.stop();
         m_answerTimeout.stop();
         if (m_judge.judge(m_state, m_level, reading) == Judge::AskAgain) {
             m_confirm.start();
